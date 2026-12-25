@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SideHos.App/SideHos.App.csproj" />
+    <Project Path="src/SideHos.Core/SideHos.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SideHos.Core.Tests/SideHos.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,260 @@
+# SideHos
+
+A Windows side panel that permanently reserves a strip on the right edge of a display for stacked video playback, plus a companion Firefox extension that hands videos from the current page over to the panel so the browser tab can be closed.
+
+SideHos registers a real Windows **AppBar** with the shell. Maximized windows shrink to fit the remaining work area instead of overlapping the panel, and closing SideHos releases the reserved space. The panel itself cannot be moved, resized, or minimized; it can only be closed.
+
+```
++----------------------------------------------+---------------+
+|  Other apps maximize in this work area       |   SideHos     |
+|                                              |  +---------+  |
+|                                              |  | video 1 |  |
+|                                              |  +---------+  |
+|                                              |  | video 2 |  |
+|                                              |  +---------+  |
++----------------------------------------------+---------------+
+```
+
+## Features
+
+- **Reserved desktop strip** – right edge of the primary display or any chosen display, width configurable from 260 to 960 DIP (clamped to leave at least 520 DIP for other windows when the display allows it).
+- **Locked panel** – moving, resizing, minimizing, or hiding the window is blocked or immediately reverted.
+- **Stacked playback** – multiple videos in one scrolling stack, each with its own play/pause, seek, volume, mute, retry, and close controls.
+- **Independent streaming** – SideHos fetches media itself through a local proxy, so the source tab can be closed. HLS master/variant playlists, HLS media playlists, and DASH manifests are rewritten so every child request continues through the proxy.
+- **Playlist-first livestream discovery** – for live streams the extension finds `.m3u8` playlists in page source/JSON and network traffic, verifies them with ShowMo-style `#EXTM3U` probes, parses master/media playlists, hides the variant playlists and segment files behind the chosen playlist, and marks live streams with a **LIVE** badge.
+- **Whole streams only** – HLS/DASH playlists and complete direct video files are what get listed and sent to SideHos. Segment/chunk traffic (`.ts`, `.m4s`, `seg-123.mp4`, `init.mp4`, small XHR/fetch media responses, and so on) is never presented as a video, even when no playlist was captured. If a page only exposes fragments, the popup says so instead of offering chunks.
+- **Header and cookie takeover** – cookies, `Referer`, `Origin`, `User-Agent`, `Authorization`, and captured `X-*` headers from Firefox are replayed upstream. Sensitive headers are only sent to the original host, its subdomains, or its parent domain — never to an unrelated redirect host.
+- **Honest limits** – DRM-protected streams (Widevine, PlayReady, FairPlay) and browser-only `blob:`/MediaSource streams are detected and explained instead of silently failing.
+- **Single instance** – launches a second copy only to tell you that SideHos is already running.
+- **Pause on play** – optional behavior (on by default) that pauses the other videos when one starts. Turn it off to play several videos at once.
+- **Manual URLs** – paste a direct video, HLS (`.m3u8`), or DASH (`.mpd`) URL directly in the panel.
+
+## Requirements
+
+- Windows 10/11 x64
+- [.NET 11 SDK](https://dotnet.microsoft.com/) with the Windows Desktop workload (`net11.0-windows`)
+- Firefox 142 or newer for the extension
+- Optional: Node.js / `npx` for extension linting and packaging
+
+## Repository layout
+
+```
+SideHos.slnx                     Solution file
+src/
+  SideHos.Core/                  Models, settings, validation, stream proxy and manifest rewriters (no UI deps)
+  SideHos.App/                   WPF panel, AppBar integration, LibVLC playback, local Kestrel bridge
+extension/                       Manifest V3 Firefox extension
+tests/
+  SideHos.Core.Tests/            xUnit tests for Core (validation, settings, proxy, rewriters, sessions)
+  extension/                     Node test for extension playlist parsing, probing, pruning and whole-stream filtering
+scripts/
+  generate-icons.ps1             Regenerates app and extension icons from code
+```
+
+## Build and run
+
+```powershell
+# Restore, build, and run the desktop app
+dotnet build SideHos.slnx
+dotnet run --project src\SideHos.App\SideHos.App.csproj
+
+# Unit tests
+dotnet test tests\SideHos.Core.Tests\SideHos.Core.Tests.csproj
+
+# Release publish (framework-dependent, requires .NET 11 Desktop Runtime on the target machine)
+dotnet publish src\SideHos.App\SideHos.App.csproj -c Release -r win-x64 --self-contained false -o publish\SideHos
+
+# Or a self-contained publish (larger because it bundles the .NET runtime and LibVLC)
+dotnet publish src\SideHos.App\SideHos.App.csproj -c Release -r win-x64 --self-contained true -o publish\SideHos-selfcontained
+```
+
+The published `SideHos.exe` includes LibVLC via the `VideoLAN.LibVLC.Windows` NuGet package; no separate VLC install is needed.
+
+## Install the Firefox extension
+
+The extension is unsigned, so load it as a temporary add-on for testing:
+
+1. Open `about:debugging#/runtime/this-firefox` in Firefox.
+2. Click **Load Temporary Add-on…** and pick `extension/manifest.json`.
+3. When Firefox asks for permissions, allow access so the extension can inspect media requests and cookies for the video hosts. The SideHos icon appears in the toolbar.
+
+Temporary add-ons are removed when Firefox closes. For a permanent local install, sign the extension yourself with [web-ext](https://extensionworkshop.com/documentation/develop/web-ext-command-reference/) / AMO, or use Firefox Developer Edition / Nightly with `xpinstall.signatures.required = false`.
+
+Packaging and linting:
+
+```powershell
+npx --yes web-ext lint --source-dir extension
+npx --yes web-ext build --source-dir extension --artifacts-dir dist
+```
+
+## Using SideHos
+
+1. Start the SideHos desktop app. The panel appears on the right edge of the selected display and the title bar shows **Bridge ready** once the local bridge is listening.
+2. Open a page with a video in Firefox, start playback, then click the SideHos toolbar button. The popup lists:
+   - **Supported streams** found via network requests (`webRequest`), the page's `<video>`/`<source>` elements, the Resource Timing buffer, and `.m3u8` playlists embedded in the page source. Only whole streams are shown: for live HLS it lists the verified master/media playlist (with a **LIVE** badge) rather than variant playlists or segment files, and direct files are listed only when the browser loaded them as media or the page embedded them in a `<video>` element.
+   - **Can't be sent** entries for DRM-protected players and browser-only `blob:`/MediaSource players, with an explanation.
+   - If the page so far only exposed chunks/segments and no playlist or complete file, the popup shows **Only stream fragments found** and asks you to start playback and refresh.
+3. Press **Add** on one video or **Add all**. The popup reports added, duplicate ("already in SideHos"), and rejected counts. Once added, the Firefox tab can be closed.
+4. Playback happens in the SideHos panel. Each card has play/pause, seek, mute, volume, retry (on error), and close controls. The toolbar's pause-all button pauses every active video.
+5. Open the gear button for settings:
+   - **Panel width** – drag to resize; the appbar reservation updates immediately.
+   - **Display** – choose which monitor the panel occupies.
+   - **Pause other videos** – when on, starting one video pauses the rest of the stack.
+   - **Restore defaults** – primary display, 420 DIP width, pause others on.
+6. Closing SideHos (the `X` in the title bar) removes the appbar and restores the full work area.
+
+You can also add a stream by hand with **Add video** or the empty-state **Add a stream URL** button. Direct files, `.m3u8`, and `.mpd` URLs are recognized by their URL extension; extension-less URLs fall back to the declared kind (or `auto` for manual entries, which LibVLC probes). Press `Enter` to add or `Esc` to close the sheet.
+
+## Settings
+
+Settings are stored as JSON at `%APPDATA%\SideHos\settings.json`:
+
+```json
+{
+  "panelWidthDip": 420,
+  "displayId": "\\\\.\\DISPLAY1",
+  "pauseOthersOnPlay": true
+}
+```
+
+- `panelWidthDip` — 260 to 960, also clamped to `displayWidthDip - 520` so other windows keep usable space.
+- `displayId` — GDI device name (e.g. `\\.\DISPLAY1`), or `null` to follow the primary display.
+- `pauseOthersOnPlay` — default `true`.
+
+If a saved display disappears, SideHos falls back to the primary display.
+
+## Architecture
+
+### Desktop app (`src/SideHos.App`)
+
+- **WPF + WinForms interop** – WPF provides the dark panel UI. Each video surface is a `LibVLCSharp.WinForms.VideoView` hosted in a `WindowsFormsHost`. Because native child HWNDs render above WPF, the video stack is collapsed while the settings or add-URL sheet is open.
+- **`AppBarService`** – registers an `ABE_RIGHT` appbar via `SHAppBarMessage(ABM_NEW / ABM_QUERYPOS / ABM_SETPOS / ABM_REMOVE)` and re-queries when the shell sends `ABN_POSCHANGED`.
+- **`MainWindow`** – owns the appbar, keeps the window pinned to the reserved rectangle (intercepts `WM_WINDOWPOSCHANGING` and move/size/minimize/maximize `WM_SYSCOMMAND`s, and restores the window if the shell minimizes or hides it via `ShowWindow`/Show desktop), and reacts to DPI and display changes.
+- **`DisplayService`** – enumerates monitors and computes scale with `GetScaleFactorForMonitor` (falling back to `GetDpiForMonitor`, then 1.0) so width stays consistent in DIPs at any display scaling.
+- **`PlaybackService`** – one shared `LibVLC` instance.
+- **`VideoItemViewModel`** – one `MediaPlayer` per card. LibVLC plays a local proxy URL; all player events are marshalled to the WPF dispatcher. Closing a card stops and disposes the player and revokes its proxy session.
+- **`MainViewModel`** – queue, settings persistence, add-URL flow, and playback coordination (pause-others and pause-all).
+- **`LocalApiServer`** – embedded Kestrel bound only to `127.0.0.1` on ports `47831–47835` (first free port wins).
+
+### Core (`src/SideHos.Core`)
+
+- **`VideoRequestValidator`** – validates and normalizes incoming requests, rejects non-HTTP(S) and browser-only schemes, resolves stream kind, sanitizes titles/headers.
+- **`SettingsStore` / `AppSettings`** – JSON persistence and width clamping.
+- **`StreamSessionRegistry` / `StreamSession`** – per-video random token and captured headers.
+- **`ProxyUrlBuilder`** – builds and parses `http://127.0.0.1:{port}/proxy/{token}/{absolute original URL}`.
+- **`StreamProxy`** – fetches upstream with `HttpClient` (`AllowAutoRedirect = false` so headers can be re-scoped on every hop, manual redirect handling, cookies disabled, Range passthrough, HEAD support, decompression).
+- **`HlsPlaylistRewriter`** – rewrites URIs and `#EXT-X-KEY` / `#EXT-X-MAP` / `#EXT-X-MEDIA` / `#EXT-X-I-FRAME-STREAM-INF` attributes in playlists to proxy URLs.
+- **`DashManifestRewriter`** – rewrites `BaseURL`, `SegmentURL`, `SegmentTemplate` (`initialization`, `media`, `index`), `SourceURL`, and `xlink:href` in MPD manifests.
+
+### Firefox extension (`extension/`)
+
+- **`background.js`** (Manifest V3 event page) – lists `webRequest` observers for `main_frame`, `media`, `xmlhttprequest`, `object`, and `other`. It collects candidate HLS/DASH/video URLs, response content types/sizes, request type (`media` vs XHR/fetch), HTTP status, and request headers per tab; stores them in `storage.session` so they survive event page suspension; ignores segment-like filenames (`seg-123.mp4`, `init-stream0.mp4`, `chunk_00001.mp4`, `.ts`/`.m4s`, MPEG-TS content types, and so on); and prunes HLS variants under a captured parent directory as a fallback for unparsed playlists.
+- **`content.js`** – injected on demand by the popup; reports `<video>` sources, titles, posters, duration, dimensions, DRM (`mediaKeys`) and MediaSource (`blob:`) usage, media-looking Resource Timing entries (with `initiatorType` and transfer size so direct media loads can be told apart from fetch/XHR fragments), and `.m3u8` URLs embedded in page HTML/JSON (with ShowMo-style `\/`, `\u002F`, `\u0026`, `&amp;` unescaping).
+- **`popup.js` / `popup.html` / `popup.css`** – probes the five bridge ports, merges network/DOM/resource/page-source candidates, and filters out chunks first: a direct file is kept when it has whole-file evidence (DOM `<video>`/`<source>`, a `media`/`object`/`main_frame` network load, a Resource Timing `video`/`audio` entry, or a non-script 206 range response); otherwise segment extensions, segment-like/numeric filenames, segment content types, and small or unknown-size XHR/fetch media responses are hidden and counted. It then resolves HLS playlists: it fetches each candidate playlist with cookies, verifies `#EXTM3U`, parses master playlists (`#EXT-X-STREAM-INF`, `#EXT-X-MEDIA`, `#EXT-X-I-FRAME-STREAM-INF`) and media playlists (`#EXTINF`, `#EXT-X-MAP`, live without `#EXT-X-ENDLIST`), probes one variant when a master has no captured variant to learn live/segment details, hides exact variant playlists and parsed or segment-like segment files, and keeps the master (or media) playlist. Page-source URLs only appear when the probe succeeds. It then enriches each item with cookies from the `cookies` API (falling back to the captured `Cookie` header), filters replayed headers to an allow-list, and posts in batches of 20. Only the surviving whole streams are ever rendered or posted. The popup marks items already in the queue as **In SideHos**, disables **Add all** when nothing is eligible, and reports per-item rejection errors inline.
+
+### Local API
+
+All JSON endpoints are on `http://127.0.0.1:{port}` (default `47831`). Browser requests with an `Origin` header are only accepted when the origin starts with `moz-extension://`; other origins get `403`. Requests with no `Origin` (native tools, the app itself) are allowed. `OPTIONS` preflights return `204` with CORS headers.
+
+#### `GET /api/health`
+
+```json
+{ "app": "SideHos", "version": "1.0.0", "ok": true, "port": 47831 }
+```
+
+#### `GET /api/videos`
+
+```json
+[
+  {
+    "id": "1ad088a1515f",
+    "title": "Local HLS test stream",
+    "url": "http://127.0.0.1:8765/hls/master.m3u8",
+    "kind": "hls",
+    "pageUrl": "https://www.example.com/watch/1",
+    "isPlaying": true,
+    "isPaused": false,
+    "hasError": false
+  }
+]
+```
+
+#### `POST /api/videos`
+
+Request body:
+
+```json
+{
+  "videos": [
+    {
+      "url": "https://cdn.example.com/hls/master.m3u8",
+      "kind": "hls",
+      "title": "Example stream",
+      "pageUrl": "https://www.example.com/watch/1",
+      "referer": "https://www.example.com/watch/1",
+      "origin": "https://www.example.com",
+      "userAgent": "Mozilla/5.0 ...",
+      "cookies": "sid=abc123; theme=dark",
+      "authorization": null,
+      "poster": "https://cdn.example.com/poster.jpg",
+      "durationSeconds": 3600,
+      "autoplay": true,
+      "headers": { "X-Playback-Token": "xyz" }
+    }
+  ]
+}
+```
+
+- `kind` is one of `auto`, `file`, `hls`, `dash`. `title`, `kind`, and most header fields are optional; `url` is required.
+- Limits (see `VideoRequestValidator`): at most 20 videos per request, URL length 16384, at most 24 extra headers (the popup sends at most 16), header values up to 8192 characters (cookies up to 16384), title length 180.
+- Non-HTTP(S) URLs (`blob:`, `data:`, `javascript:`, `file:`, …) are rejected with a clear error.
+
+Response (results preserve request order):
+
+```json
+{
+  "accepted": 1,
+  "duplicates": 0,
+  "rejected": 0,
+  "results": [
+    { "url": "https://cdn.example.com/hls/master.m3u8", "status": "added", "id": "1ad088a1515f", "title": "Example stream" }
+  ]
+}
+```
+
+`status` is `added`, `duplicate`, or `rejected`; rejected entries include `error`. Invalid JSON or a batch-level validation failure (for example more than 20 videos or an empty list) returns `400` with `{ "error": "..." }`.
+
+#### `GET|HEAD /proxy/{token}/{absolute URL}`
+
+Consumed by LibVLC, not by the extension. Any request carrying an `Origin` header is rejected with `403`. Unknown or removed tokens return `404`. Tokens are random per video and revoked when the video card is closed.
+
+## Limitations and notes
+
+- **DRM streams cannot be taken over.** Widevine, PlayReady, and FairPlay decryption happens inside the browser's CDM; SideHos detects `mediaKeys` usage and lists the video as unsupported.
+- **Browser-only `blob:`/MediaSource streams with no network URL are unsupported.** If the page also loads an HLS/DASH manifest (common for MSE players), that manifest usually appears in the supported list and can be sent instead.
+- **Signed or expiring URLs** (for example URLs with short-lived tokens) may stop working after they expire. Re-add them from Firefox to refresh the URL and headers.
+- **Sign-in and cookies** are a snapshot taken when the video is added. Cookies are read for the media URL's host and stored in the local app's memory only (the queue is not persisted across app restarts). If a site rotates tokens per segment or binds sessions to browser fingerprints beyond headers/cookies, playback may fail or expire.
+- **HLS playlist probing needs a readable playlist.** For a master playlist the extension fetches one variant (the captured one if available) to learn whether the stream is live and which segment paths belong to it. If a site blocks extension fetches with anti-bot checks or a required Referer, network-captured playlists are still listed by URL, but variant/segment pruning falls back to filename and directory heuristics; refresh after playback starts if the expected stream is missing.
+- **Chunk-only captures are not offered as videos.** If the popup opens after a live stream is already playing and no playlist or whole-file request was captured, only fragments may be visible; the popup shows **Only stream fragments found** instead of listing them. Refresh after the page loads its playlist. Conversely, a short or unknown-size whole MP4 pulled through `fetch`/XHR (rather than `<video src>` or a media-element load) is treated as a probable fragment and hidden; large script-fetched files are kept.
+- **Master playlists are kept whole.** For adaptive HLS the extension sends the master playlist to SideHos, and LibVLC selects the variant through the proxy. If a site only exposes a single variant or a media playlist, that playlist is sent instead.
+- **Custom headers** are limited to `X-*` headers captured by the extension, in addition to the dedicated cookies/referer/origin/user-agent/authorization fields.
+- **One panel per user session** – a mutex prevents a second instance, so a second launch shows an informational message and exits.
+- **Windows only** (AppBar API, WPF, LibVLC WinForms host) and **Firefox only** (Manifest V3 with `moz-extension://` CORS allow-list).
+- **Panel lifetime** – videos are kept in memory only; closing SideHos clears the queue and revokes all stream sessions.
+
+## Security notes
+
+- The bridge and proxy listen only on `127.0.0.1`.
+- The JSON API rejects non-`moz-extension://` `Origin` headers; the proxy rejects any non-empty `Origin` so web pages cannot use it as an open CORS proxy.
+- Each video gets a random 192-bit proxy token; closing the card revokes it.
+- Upstream credentials (cookies, authorization, API keys) are attached only to requests whose host matches the original media host, its subdomains, or its parent domain. Redirects to unrelated hosts drop those headers.
+- Request bodies are limited to 1 MiB and batches to 20 videos.
+- Cookies are sent from Firefox to the local app over loopback only and are never written to `settings.json`.
+
+## Verification
+
+- `dotnet build SideHos.slnx` – 0 warnings, 0 errors.
+- `dotnet test tests\SideHos.Core.Tests\SideHos.Core.Tests.csproj` – 171 passing tests covering settings persistence and clamping, URL validation, time formatting, proxy URL building/parsing, HLS and DASH rewriting, stream proxy behavior (headers, ranges, redirects, header scoping), and session registry.
+- `node tests\extension\extension-logic.test.mjs` – playlist parsing, probe/enrichment, variant/segment pruning, page-source extraction, whole-stream/chunk filtering (DOM, media-load, XHR/fetch and Resource Timing evidence), and background segment classification tests (no dependencies; uses Node's `vm` with stubbed browser APIs).
+- `npx --yes web-ext lint --source-dir extension` – 0 errors, 0 warnings, 0 notices.
+- Manual runtime checks on Windows (150% DPI, 2240×1400 display): appbar reservation and release, locked window against move/resize/minimize/hide, width and pause-others settings persistence, add-URL validation and duplicate handling, per-card play/pause/seek/close, pause-all, simultaneous playback with pause-others disabled, end-to-end HLS/MP4/DASH playback through the proxy with header/cookie forwarding, rejected `blob:` requests, and error-state handling for a 404 stream.

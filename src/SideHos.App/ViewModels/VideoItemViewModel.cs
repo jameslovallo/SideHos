@@ -1,0 +1,680 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+using LibVLCSharp.Shared;
+using SideHos.App.Services;
+using SideHos.Core.Formatting;
+using SideHos.Core.Models;
+using SideHos.Core.Proxy;
+
+namespace SideHos.App.ViewModels;
+
+/// <summary>
+/// State and controls for one video in the stack. All LibVLC callbacks are
+/// marshalled onto the WPF dispatcher before touching bound properties.
+/// </summary>
+public sealed class VideoItemViewModel : ObservableObject, IDisposable
+{
+    private const string PlayGlyphCode = "\uE768";
+    private const string PauseGlyphCode = "\uE769";
+    private const string VolumeGlyphCode = "\uE767";
+    private const string MuteGlyphCode = "\uE74F";
+
+    private readonly PlaybackService _playback;
+    private readonly StreamSessionRegistry _registry;
+    private readonly StreamSession _session;
+    private readonly string _proxyUrl;
+    private readonly Dispatcher _dispatcher;
+    private readonly MediaPlayer _player;
+
+    private bool _viewReady;
+    private bool _started;
+    private bool _disposed;
+    private bool _isSeeking;
+    private bool _isPlaying;
+    private bool _isPaused;
+    private bool _isBuffering;
+    private bool _isStarting;
+    private bool _hasError;
+    private bool _isEnded;
+    private bool _isMuted;
+    private string _errorMessage = string.Empty;
+    private string _statusText = "Ready";
+    private double _positionSeconds;
+    private double _durationSeconds;
+    private int _volume = 80;
+
+    public VideoItemViewModel(
+        PlaybackService playback,
+        StreamSessionRegistry registry,
+        string apiBaseUrl,
+        NormalizedVideoRequest request)
+    {
+        _playback = playback;
+        _registry = registry;
+        _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+
+        Id = Guid.NewGuid().ToString("N")[..12];
+        Title = request.Title;
+        Kind = request.Kind;
+        KindLabel = BuildKindLabel(request);
+        Host = request.Url.Host;
+        SourceUrl = request.Url.AbsoluteUri;
+        PageUrl = request.PageUrl?.AbsoluteUri;
+        IsHlsOrDash = request.Kind is StreamKind.Hls or StreamKind.Dash;
+
+        if (request.Duration is { } duration)
+        {
+            _durationSeconds = duration.TotalSeconds;
+        }
+
+        _session = registry.Create(request);
+        try
+        {
+            _proxyUrl = new ProxyUrlBuilder(apiBaseUrl).Build(_session, request.Url);
+            _player = new MediaPlayer(playback.LibVlc)
+            {
+                Volume = _volume,
+                Mute = false,
+            };
+        }
+        catch
+        {
+            registry.Remove(_session.Token);
+            throw;
+        }
+
+        _player.Playing += OnPlaying;
+        _player.Paused += OnPaused;
+        _player.Stopped += OnStopped;
+        _player.EndReached += OnEndReached;
+        _player.EncounteredError += OnEncounteredError;
+        _player.Buffering += OnBuffering;
+        _player.TimeChanged += OnTimeChanged;
+        _player.LengthChanged += OnLengthChanged;
+
+        TogglePlayCommand = new RelayCommand(TogglePlay);
+        ToggleMuteCommand = new RelayCommand(ToggleMute);
+        CloseCommand = new RelayCommand(() => CloseRequested?.Invoke(this, this));
+        RetryCommand = new RelayCommand(Retry);
+        Autoplay = request.Autoplay;
+    }
+
+    /// <summary>Raised synchronously before this video asks LibVLC to play or resume.</summary>
+    public event EventHandler? PlaybackRequested;
+
+    public event EventHandler? PlaybackStarted;
+    public event EventHandler<VideoItemViewModel>? CloseRequested;
+
+    public string Id { get; }
+    public string Title { get; }
+    public StreamKind Kind { get; }
+    public string KindLabel { get; }
+    public bool IsHlsOrDash { get; }
+    public string Host { get; }
+    public string SourceUrl { get; }
+    public string? PageUrl { get; }
+    public bool Autoplay { get; }
+
+    public MediaPlayer MediaPlayer => _player;
+    public StreamSession Session => _session;
+
+    public RelayCommand TogglePlayCommand { get; }
+    public RelayCommand ToggleMuteCommand { get; }
+    public RelayCommand CloseCommand { get; }
+    public RelayCommand RetryCommand { get; }
+
+    public bool IsPlaying
+    {
+        get => _isPlaying;
+        private set
+        {
+            if (SetProperty(ref _isPlaying, value))
+            {
+                RaiseTransportDerived();
+            }
+        }
+    }
+
+    public bool IsPaused
+    {
+        get => _isPaused;
+        private set
+        {
+            if (SetProperty(ref _isPaused, value))
+            {
+                RaiseTransportDerived();
+            }
+        }
+    }
+
+    public bool IsBuffering
+    {
+        get => _isBuffering;
+        private set
+        {
+            if (SetProperty(ref _isBuffering, value))
+            {
+                RaiseTransportDerived();
+            }
+        }
+    }
+
+    public bool IsStarting
+    {
+        get => _isStarting;
+        private set
+        {
+            if (SetProperty(ref _isStarting, value))
+            {
+                RaiseTransportDerived();
+            }
+        }
+    }
+
+    public bool HasError
+    {
+        get => _hasError;
+        private set
+        {
+            if (SetProperty(ref _hasError, value))
+            {
+                OnPropertyChanged(nameof(CanSeek));
+            }
+        }
+    }
+
+    public bool IsEnded
+    {
+        get => _isEnded;
+        private set
+        {
+            if (SetProperty(ref _isEnded, value))
+            {
+                RaiseTransportDerived();
+            }
+        }
+    }
+
+    public bool IsMuted
+    {
+        get => _isMuted;
+        private set
+        {
+            if (SetProperty(ref _isMuted, value))
+            {
+                OnPropertyChanged(nameof(MuteGlyph));
+            }
+        }
+    }
+
+    public string ErrorMessage
+    {
+        get => _errorMessage;
+        private set => SetProperty(ref _errorMessage, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        private set => SetProperty(ref _statusText, value);
+    }
+
+    /// <summary>Playing, buffering, or connecting; used for the play-all/pause-all state.</summary>
+    public bool IsPlaybackActive => IsPlaying || IsBuffering || IsStarting;
+
+    public string PlayPauseGlyph => IsPlaybackActive ? PauseGlyphCode : PlayGlyphCode;
+    public string MuteGlyph => IsMuted || Volume == 0 ? MuteGlyphCode : VolumeGlyphCode;
+
+    public double PositionSeconds
+    {
+        get => _positionSeconds;
+        set
+        {
+            var maximum = Math.Max(_durationSeconds, 0);
+            var clamped = Math.Clamp(value, 0, maximum);
+            if (!SetProperty(ref _positionSeconds, clamped))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(PositionText));
+
+            // Slider-driven updates seek immediately unless a thumb drag is in progress
+            // or the change came from LibVLC's own TimeChanged event.
+            if (!_isSeeking && _started && !_disposed && CanSeek && _durationSeconds > 0)
+            {
+                TrySeek(clamped);
+            }
+        }
+    }
+
+    public double DurationSeconds => _durationSeconds;
+    public string PositionText => TimeFormatter.Format(_positionSeconds);
+    public string DurationText => _durationSeconds > 0 ? TimeFormatter.Format(_durationSeconds) : "--:--";
+    public double ProgressMaximum => Math.Max(_durationSeconds, 1);
+    public bool CanSeek => _durationSeconds > 0 && _started && !HasError && !_disposed;
+
+    public int Volume
+    {
+        get => _volume;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 100);
+            if (!SetProperty(ref _volume, clamped))
+            {
+                return;
+            }
+
+            if (!_disposed)
+            {
+                try
+                {
+                    _player.Volume = clamped;
+                    if (clamped > 0 && IsMuted)
+                    {
+                        IsMuted = false;
+                        _player.Mute = false;
+                    }
+                }
+                catch (Exception)
+                {
+                    // The native player can disappear during shutdown; the value still sticks in the UI.
+                }
+            }
+
+            OnPropertyChanged(nameof(MuteGlyph));
+        }
+    }
+
+    /// <summary>Called by the video card once its native video surface is attached.</summary>
+    public void AttachView()
+    {
+        _viewReady = true;
+        if (Autoplay && !_started && !_disposed)
+        {
+            StartPlayback();
+        }
+    }
+
+    public void BeginSeek() => _isSeeking = true;
+
+    public void EndSeek(double seconds)
+    {
+        _isSeeking = false;
+        if (CanSeek && _durationSeconds > 0)
+        {
+            var clamped = Math.Clamp(seconds, 0, _durationSeconds);
+            SetPositionFromPlayer(clamped);
+            TrySeek(clamped);
+        }
+    }
+
+    public void TogglePlay()
+    {
+        if (_disposed || !_viewReady)
+        {
+            return;
+        }
+
+        try
+        {
+            if (HasError || IsEnded)
+            {
+                Retry();
+                return;
+            }
+
+            if (IsPlaying || IsBuffering || IsStarting)
+            {
+                _player.SetPause(true);
+            }
+            else if (IsPaused)
+            {
+                PlaybackRequested?.Invoke(this, EventArgs.Empty);
+                _player.SetPause(false);
+            }
+            else
+            {
+                StartPlayback();
+            }
+        }
+        catch (Exception ex)
+        {
+            SetError($"Playback could not be controlled. {ex.Message}");
+        }
+    }
+
+    /// <summary>Pauses this video without raising PlaybackStarted (used by pause-all / solo playback).</summary>
+    public void PauseFromCoordinator()
+    {
+        if (_disposed || HasError || IsEnded || IsPaused)
+        {
+            return;
+        }
+
+        if (IsPlaying || IsBuffering || IsStarting)
+        {
+            try
+            {
+                _player.SetPause(true);
+            }
+            catch (Exception)
+            {
+                // Ignore races with a stream that is still opening.
+            }
+        }
+    }
+
+    public void Retry()
+    {
+        if (_disposed || !_viewReady)
+        {
+            return;
+        }
+
+        HasError = false;
+        ErrorMessage = string.Empty;
+        IsEnded = false;
+        _started = false;
+        StartPlayback();
+    }
+
+    private void StartPlayback()
+    {
+        if (_disposed || !_viewReady)
+        {
+            return;
+        }
+
+        _started = true;
+        HasError = false;
+        ErrorMessage = string.Empty;
+        IsEnded = false;
+        IsPaused = false;
+        IsPlaying = false;
+        IsBuffering = false;
+        IsStarting = true;
+        SetPositionFromPlayer(0);
+        StatusText = "Starting…";
+        OnPropertyChanged(nameof(CanSeek));
+
+        // Tell the coordinator before LibVLC starts so it can pause the other
+        // players first; otherwise two simultaneous autoplays can pause each
+        // other when their Playing events race.
+        PlaybackRequested?.Invoke(this, EventArgs.Empty);
+
+        try
+        {
+            using var media = new Media(_playback.LibVlc, new Uri(_proxyUrl));
+            media.AddOption(":no-video-title-show");
+            if (!_player.Play(media))
+            {
+                SetError("This stream could not be opened.");
+            }
+        }
+        catch (Exception ex)
+        {
+            SetError($"This stream could not be opened. {ex.Message}");
+        }
+    }
+
+    private void TrySeek(double seconds)
+    {
+        try
+        {
+            _player.Time = (long)Math.Round(seconds * 1000);
+        }
+        catch (Exception)
+        {
+            // Seeking is best-effort; the next TimeChanged event restores the real position.
+        }
+    }
+
+    private void ToggleMute()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            var muted = !IsMuted;
+            _player.Mute = muted;
+            IsMuted = muted;
+        }
+        catch (Exception)
+        {
+            // Ignore native failures while closing.
+        }
+    }
+
+    private void SetError(string message)
+    {
+        _started = false;
+        IsStarting = false;
+        IsBuffering = false;
+        IsPlaying = false;
+        IsPaused = false;
+        HasError = true;
+        ErrorMessage = message;
+        StatusText = "Error";
+        OnPropertyChanged(nameof(CanSeek));
+    }
+
+    private void RaiseTransportDerived()
+    {
+        OnPropertyChanged(nameof(IsPlaybackActive));
+        OnPropertyChanged(nameof(PlayPauseGlyph));
+    }
+
+    private void UpdateStatusText()
+    {
+        StatusText = IsStarting ? "Starting…"
+            : IsBuffering ? "Buffering…"
+            : IsPlaying ? "Playing"
+            : IsPaused ? "Paused"
+            : IsEnded ? "Ended"
+            : HasError ? "Error"
+            : "Ready";
+    }
+
+    private void SetPositionFromPlayer(double seconds)
+    {
+        var clamped = Math.Clamp(seconds, 0, Math.Max(_durationSeconds, 0));
+        if (Math.Abs(_positionSeconds - clamped) < 0.0001)
+        {
+            return;
+        }
+
+        _positionSeconds = clamped;
+        OnPropertyChanged(nameof(PositionSeconds));
+        OnPropertyChanged(nameof(PositionText));
+    }
+
+    private void SetDuration(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds <= 0 || Math.Abs(_durationSeconds - seconds) < 0.05)
+        {
+            return;
+        }
+
+        _durationSeconds = seconds;
+        OnPropertyChanged(nameof(DurationSeconds));
+        OnPropertyChanged(nameof(DurationText));
+        OnPropertyChanged(nameof(ProgressMaximum));
+        OnPropertyChanged(nameof(CanSeek));
+    }
+
+    private void OnUi(Action action)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.DataBind, new Action(() =>
+            {
+                if (!_disposed)
+                {
+                    action();
+                }
+            }));
+        }
+    }
+
+    private void OnPlaying(object? sender, EventArgs e) => OnUi(() =>
+    {
+        IsStarting = false;
+        IsBuffering = false;
+        HasError = false;
+        IsEnded = false;
+        IsPaused = false;
+        IsPlaying = true;
+        var lengthMs = _player.Length;
+        if (lengthMs > 0)
+        {
+            SetDuration(lengthMs / 1000.0);
+        }
+
+        UpdateStatusText();
+        OnPropertyChanged(nameof(CanSeek));
+        PlaybackStarted?.Invoke(this, EventArgs.Empty);
+    });
+
+    private void OnPaused(object? sender, EventArgs e) => OnUi(() =>
+    {
+        IsStarting = false;
+        IsBuffering = false;
+        IsPlaying = false;
+        IsPaused = true;
+        UpdateStatusText();
+    });
+
+    private void OnStopped(object? sender, EventArgs e) => OnUi(() =>
+    {
+        IsStarting = false;
+        IsBuffering = false;
+        IsPlaying = false;
+        IsPaused = false;
+        _started = false;
+        UpdateStatusText();
+        OnPropertyChanged(nameof(CanSeek));
+    });
+
+    private void OnEndReached(object? sender, EventArgs e) => OnUi(() =>
+    {
+        IsStarting = false;
+        IsBuffering = false;
+        IsPlaying = false;
+        IsPaused = false;
+        IsEnded = true;
+        SetPositionFromPlayer(_durationSeconds);
+        UpdateStatusText();
+    });
+
+    private void OnEncounteredError(object? sender, EventArgs e) => OnUi(() =>
+    {
+        SetError("Playback failed. The stream may be offline, DRM-protected, or need a fresh sign-in. Try reopening it from Firefox.");
+    });
+
+    private void OnBuffering(object? sender, MediaPlayerBufferingEventArgs e) => OnUi(() =>
+    {
+        if (IsPaused)
+        {
+            return;
+        }
+
+        IsStarting = false;
+        if (e.Cache < 100)
+        {
+            IsBuffering = true;
+            StatusText = e.Cache > 0 ? $"Buffering {Math.Round(e.Cache)}%" : "Buffering…";
+        }
+        else
+        {
+            IsBuffering = false;
+            UpdateStatusText();
+        }
+    });
+
+    private void OnTimeChanged(object? sender, MediaPlayerTimeChangedEventArgs e) => OnUi(() =>
+    {
+        if (_isSeeking || IsEnded)
+        {
+            return;
+        }
+
+        SetPositionFromPlayer(e.Time / 1000.0);
+    });
+
+    private void OnLengthChanged(object? sender, MediaPlayerLengthChangedEventArgs e) => OnUi(() =>
+    {
+        if (e.Length > 0)
+        {
+            SetDuration(e.Length / 1000.0);
+        }
+    });
+
+    private static string BuildKindLabel(NormalizedVideoRequest request)
+    {
+        switch (request.Kind)
+        {
+            case StreamKind.Hls:
+                return "HLS";
+            case StreamKind.Dash:
+                return "DASH";
+            case StreamKind.File:
+                var extension = Path.GetExtension(request.Url.AbsolutePath).TrimStart('.').ToUpperInvariant();
+                return extension.Length is > 0 and <= 5 ? extension : "VIDEO";
+            default:
+                return "STREAM";
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        _player.Playing -= OnPlaying;
+        _player.Paused -= OnPaused;
+        _player.Stopped -= OnStopped;
+        _player.EndReached -= OnEndReached;
+        _player.EncounteredError -= OnEncounteredError;
+        _player.Buffering -= OnBuffering;
+        _player.TimeChanged -= OnTimeChanged;
+        _player.LengthChanged -= OnLengthChanged;
+
+        try
+        {
+            _player.Stop();
+        }
+        catch (Exception)
+        {
+            // Player may already be stopped.
+        }
+
+        try
+        {
+            _player.Dispose();
+        }
+        catch (Exception)
+        {
+            // Native teardown is best-effort during shutdown.
+        }
+
+        _registry.Remove(_session.Token);
+    }
+}

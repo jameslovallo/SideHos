@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SideHos</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="titlebar">
+      <img class="brand-icon" src="icons/icon-32.png" width="22" height="22" alt="">
+      <span class="brand">SideHos</span>
+      <span id="pageTitle" class="page-title"></span>
+      <button id="refreshBtn" class="icon-btn" type="button" title="Rescan this page" aria-label="Rescan this page">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          <path d="M13.3 2.6v3.3h-3.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </header>
+
+    <div id="connectionBar" class="connection">
+      <span id="connectionDot" class="dot offline"></span>
+      <span id="connectionText" class="connection-text">Checking SideHos…</span>
+      <span id="connectionDetail" class="connection-detail"></span>
+    </div>
+
+    <main id="main">
+      <!-- Disconnected state -->
+      <section id="disconnectedState" class="state" hidden>
+        <div class="state-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28">
+            <rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+            <path d="M15 4v16" stroke="currentColor" stroke-width="1.7"/>
+            <path d="M7 9h4M7 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2 id="disconnectedTitle">SideHos isn't running</h2>
+        <p id="disconnectedDetail">
+          Start the SideHos desktop app first. It listens only on your own computer
+          at <code>127.0.0.1</code>, starting on port 47831.
+        </p>
+        <button id="retryBtn" class="btn primary" type="button">Try again</button>
+      </section>
+
+      <!-- Connected content -->
+      <div id="connectedContent" hidden>
+        <div class="toolbar">
+          <span id="summaryText" class="summary">Looking for videos…</span>
+          <button id="addAllBtn" class="btn primary small" type="button" hidden>Add all</button>
+        </div>
+
+        <div id="noticeBox" class="notice" role="status" hidden></div>
+
+        <div id="videoList" class="list"></div>
+
+        <section id="unsupportedSection" hidden>
+          <h2 class="section-title">Can't be sent</h2>
+          <div id="unsupportedList" class="list"></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer">
+      SideHos fetches the stream itself. Once a video is added, you can close this tab.
+    </footer>
+  </div>
+
+  <script src="site-resolvers.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

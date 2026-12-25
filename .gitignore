@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+publish/
+dist/
+*.user
+*.suo
+.vs/
+.idea/
+
+# Extension packaging
+extension/web-ext-artifacts/
+*.xpi
+*.zip
+
+# Local media used for manual testing
+media/
+*.m3u8
+*.mpd
+*.ts
+*.m4s

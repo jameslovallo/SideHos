@@ -1,0 +1,53 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>SideHos</AssemblyName>
+    <RootNamespace>SideHos.App</RootNamespace>
+    <ApplicationIcon>Assets\SideHos.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <Version>1.0.0</Version>
+    <Product>SideHos</Product>
+    <AssemblyTitle>SideHos</AssemblyTitle>
+    <Description>Reserve the right edge of your desktop for stacked video playback.</Description>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- PerMonitorV2 lives in app.manifest for the WPF window; the WinForms
+         analyzer suggests a WinForms-only API that this app never calls. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WPF and WinForms both define Application, UserControl, KeyEventArgs...;
+         keep WinForms out of implicit usings and reference it explicitly. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LibVLCSharp.WinForms" Version="3.10.2" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SideHos.Core\SideHos.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\SideHos.ico" />
+    <Resource Include="Assets\icon-64.png" />
+    <Resource Include="Assets\icon-128.png" />
+    <Resource Include="Assets\icon-256.png" />
+  </ItemGroup>
+
+</Project>
