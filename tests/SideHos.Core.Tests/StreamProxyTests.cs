@@ -155,6 +155,45 @@ public sealed class StreamProxyTests
     }
 
     [Fact]
+    public async Task Fetch_MouflonHlsPlaylist_DecryptsSegmentsAndDropsNonStandardTags()
+    {
+        var playlist = string.Join("\n",
+        [
+            "#EXTM3U",
+            "#EXT-X-VERSION:6",
+            "#EXT-X-MOUFLON:PSCH:v2:Fq6m2TO2ZeBkRPm9",
+            "#EXT-X-TARGETDURATION:2",
+            "#EXT-X-MAP:URI=\"https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_init_OftM92sVyYFsLlVs.mp4\"",
+            "#EXTINF:1.998,",
+            "#EXT-X-MOUFLON:URI:https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_1028_QzMc9HgYHQ89gN5LIIBLnC_1798196809.mp4",
+            "https://media-hls.doppiocdn.net/b-hls-28/media.mp4",
+            "",
+        ]);
+        var handler = new StubHandler(_ => TextResponse(HttpStatusCode.OK, "application/vnd.apple.mpegurl", playlist));
+        using var proxy = CreateProxy(handler);
+        var session = TestRequests.Session(new VideoRequestDto
+        {
+            Url = "https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9",
+            Referer = "https://stripchat.com/itslittlelucia",
+        });
+
+        using var response = await proxy.FetchAsync(session, session.Url, null, HttpMethod.Get, CancellationToken.None);
+        var body = await ReadTextAsync(response);
+
+        Assert.Equal(200, response.StatusCode);
+        Assert.Equal("application/vnd.apple.mpegurl; charset=utf-8", response.ContentType);
+        Assert.DoesNotContain("MOUFLON", body);
+        Assert.DoesNotContain("media.mp4", body);
+        Assert.Contains(
+            ProxyUrl(session, "https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_1028_iGSRniroz3jU7UjD_1798196809.mp4"),
+            body);
+        Assert.Contains(
+            ProxyUrl(session, "https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_init_OftM92sVyYFsLlVs.mp4"),
+            body);
+        Assert.Equal("https://stripchat.com/itslittlelucia", Assert.Single(handler.Requests).Header("Referer"));
+    }
+
+    [Fact]
     public async Task Fetch_HlsContentTypeButHtmlBody_ReturnsBytesUntouched()
     {
         const string html = "<html><body>not a playlist</body></html>";

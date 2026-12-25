@@ -367,9 +367,12 @@
   }
 
   async function resolveStripchatList(roomName) {
-    for (let offset = 0; offset < 300; offset += 100) {
+    // The listing endpoint rejects limit=100 (and 99+) with HTTP 400
+    // "invalid 'limit' value" even though ShowMo's original resolver asked for
+    // 100. Use 50 per page and walk offsets in the same step.
+    for (let offset = 0; offset < 300; offset += 50) {
       const data = await fetchJson(
-        `https://stripchat.com/api/front/v2/models?limit=100&offset=${offset}&primaryTag=girls`,
+        `https://stripchat.com/api/front/v2/models?limit=50&offset=${offset}&primaryTag=girls`,
         { headers: { Accept: "application/json" } },
       );
       const blocks = data && Array.isArray(data.blocks) ? data.blocks : null;
@@ -410,20 +413,38 @@
     return null;
   }
 
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   async function resolveStripchat(room, context) {
     let info = context && context.scan && context.scan.site && context.scan.site.stripchat
       ? context.scan.site.stripchat
       : null;
 
     if (!info) {
-      try {
-        const html = await fetchText(`https://stripchat.com/${encodeURIComponent(room.name)}`, {
-          headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
-        });
-        info = extractStripchatStateFromHtml(html);
-      } catch {
-        info = null;
+      // ShowMo retries the room page briefly because StripChat sometimes sends
+      // a bot-check page before the real preloaded state.
+      let html = "";
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          html = await fetchText(`https://stripchat.com/${encodeURIComponent(room.name)}`, {
+            headers: {
+              Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+              Referer: "https://stripchat.com/",
+            },
+          });
+        } catch {
+          html = "";
+        }
+        if (html.includes("__PRELOADED_STATE__")) {
+          break;
+        }
+        if (attempt < 2) {
+          await delay(400);
+        }
       }
+      info = extractStripchatStateFromHtml(html);
     }
 
     if (!info) {
@@ -467,6 +488,7 @@
       headers: {
         ...FORM_HEADERS,
         Accept: "application/json, text/javascript, */*; q=0.01",
+        Referer: room.url || "https://chaturbate.com/",
       },
       body: `room_slug=${encodeURIComponent(room.name)}&bandwidth=high`,
     });
@@ -503,6 +525,7 @@
       headers: {
         ...FORM_HEADERS,
         Accept: "application/json, text/javascript, */*; q=0.01",
+        Referer: `https://${host}/${room.name}`,
       },
       body: `method=getRoomData&args%5B%5D=${encodeURIComponent(room.name)}&args%5B%5D=false`,
     });
@@ -533,7 +556,7 @@
   async function resolveCam4(room) {
     const data = await fetchJson(
       `https://www.cam4.com/rest/v1.0/profile/${encodeURIComponent(room.name)}/streamInfo`,
-      { headers: { Accept: "application/json" } },
+      { headers: { Accept: "application/json", Referer: room.url } },
     );
     const url = data && typeof data.cdnURL === "string" ? data.cdnURL : "";
     if (!isHttpUrl(url)) {
@@ -546,7 +569,7 @@
     const guest = `guest_${Math.floor(10000 + Math.random() * 90000)}`;
     const data = await fetchJson(
       `https://camsoda.com/api/v1/video/vtoken/${encodeURIComponent(room.name)}?username=${guest}`,
-      { headers: { Accept: "application/json" } },
+      { headers: { Accept: "application/json", Referer: room.url } },
     );
     const streamName = data && typeof data.stream_name === "string" ? data.stream_name : "";
     if (!streamName) {
@@ -571,7 +594,7 @@
   async function resolveDreamcam(room) {
     const data = await fetchJson(
       `https://bss.dreamcamtrue.com/api/clients/v1/broadcasts/models/${encodeURIComponent(room.name)}`,
-      { headers: { Accept: "application/json" } },
+      { headers: { Accept: "application/json", Referer: `https://dreamcam.com/${room.name}` } },
     );
     const broadcastStatus = data && typeof data.broadcastStatus === "string" ? data.broadcastStatus : "";
     if (broadcastStatus && broadcastStatus !== "public") {
@@ -598,7 +621,10 @@
 
   async function resolveFlirt4Free(room) {
     const page = await fetchText(`https://www.flirt4free.com/?model=${encodeURIComponent(room.name)}`, {
-      headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+      headers: {
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        Referer: room.url,
+      },
     });
     const arrayText = extractJsonAfterMarker(page, "window.__homePageData__", "[");
     let modelId = "";
@@ -627,7 +653,7 @@
 
     const data = await fetchJson(
       `https://www.flirt4free.com/ws/chat/get-stream-urls.php?model_id=${encodeURIComponent(modelId)}`,
-      { headers: { Accept: "application/json" } },
+      { headers: { Accept: "application/json", Referer: room.url } },
     );
     const code = data && Number.isFinite(Number(data.code)) ? Number(data.code) : -1;
     if (code !== 0 && code !== -1) {
@@ -657,7 +683,14 @@
   async function resolveStreamate(room) {
     const data = await fetchJson(
       `https://manifest-server.naiadsystems.com/live/s:${encodeURIComponent(room.name)}.json?last=load&format=mp4-hls`,
-      { headers: { "Content-Type": "application/json", Accept: "application/json" } },
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Referer: "https://streamate.com/",
+          Origin: "https://streamate.com",
+        },
+      },
     );
     const formats = data && data.formats && typeof data.formats === "object" ? data.formats : null;
     const hls = formats && formats["mp4-hls"] && typeof formats["mp4-hls"] === "object" ? formats["mp4-hls"] : null;
@@ -676,7 +709,9 @@
       }
       const bandwidth = Number(encoding.bandwidth) || 0;
       const height = Number(encoding.videoHeight) || 0;
-      if (!best || bandwidth > best.bandwidth || (bandwidth === best.bandwidth && height > best.height)) {
+      // Match ShowMo's Auto quality choice: highest resolution first, then
+      // highest bitrate.
+      if (!best || height > best.height || (height === best.height && bandwidth > best.bandwidth)) {
         best = { url: location, bandwidth, height };
       }
     }
@@ -690,6 +725,7 @@
     const headers = {
       ...FORM_HEADERS,
       Accept: "application/json, text/javascript, */*; q=0.01",
+      Referer: room.url,
     };
     for (const locale of ["hu", "en"]) {
       let listData;
@@ -1015,6 +1051,7 @@
     const ajaxHeaders = {
       ...FORM_HEADERS,
       Accept: "application/json, text/javascript, */*; q=0.01",
+      Referer: `https://live.fc2.com/${room.name}/`,
     };
 
     const member = await fetchJson("https://live.fc2.com/api/memberApi.php", {

@@ -172,6 +172,17 @@
       if (!absolute || !/^https?:\/\//i.test(absolute) || /%7B|%7D/i.test(absolute)) {
         return;
       }
+      // Skip health-check probes (for example edge-hls.<host>/ping.m3u8),
+      // which return #EXTM3U but are not a room's stream.
+      let probeName = "";
+      try {
+        probeName = decodeURIComponent(new URL(absolute).pathname.split("/").pop() || "");
+      } catch {
+        probeName = "";
+      }
+      if (/^(?:ping|health(?:check)?)\.m3u8$/i.test(probeName)) {
+        return;
+      }
       const cleaned = absolute.replace(/[),;]+$/, "");
       if (!found.includes(cleaned)) {
         found.push(cleaned);

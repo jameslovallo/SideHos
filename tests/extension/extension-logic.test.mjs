@@ -9,6 +9,7 @@ const extensionDir = path.resolve(here, "..", "..", "extension");
 const popupSource = fs.readFileSync(path.join(extensionDir, "popup.js"), "utf8");
 const contentSource = fs.readFileSync(path.join(extensionDir, "content.js"), "utf8");
 const backgroundSource = fs.readFileSync(path.join(extensionDir, "background.js"), "utf8");
+const resolversSource = fs.readFileSync(path.join(extensionDir, "site-resolvers.js"), "utf8");
 
 /* ---------------- popup tests ---------------- */
 
@@ -48,8 +49,33 @@ const siteVariantText = `#EXTM3U
 #EXTINF:6.0,
 seg-1.mp4
 `;
+const stripchatMasterUrl =
+  "https://edge-hls.doppiocdn.net/hls/296988889/master/296988889_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0";
+const stripchatVariantUrl =
+  "https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9";
+const stripchatMasterText = `#EXTM3U
+#EXT-X-VERSION:6
+#EXT-X-MOUFLON:PSCH:v2:Fq6m2TO2ZeBkRPm9
+#EXT-X-MOUFLON:PSCH:v2:OLzu7QlySkG2fVRn
+#EXT-X-STREAM-INF:BANDWIDTH=224153,RESOLUTION=1280x720,NAME="720p"
+${stripchatVariantUrl}
+`;
+const stripchatVariantText = `#EXTM3U
+#EXT-X-MOUFLON:PSCH:v2:Fq6m2TO2ZeBkRPm9
+#EXT-X-TARGETDURATION:2
+#EXT-X-MEDIA-SEQUENCE:1028
+#EXT-X-MAP:URI="https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_init_OftM92sVyYFsLlVs.mp4"
+#EXTINF:1.998,
+#EXT-X-MOUFLON:URI:https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_1028_QzMc9HgYHQ89gN5LIIBLnC_1798196809.mp4
+https://media-hls.doppiocdn.net/b-hls-28/media.mp4
+#EXTINF:1.960,
+#EXT-X-MOUFLON:URI:https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_1007_QvEgubsolEeRld1LqAInlF_1798196767.mp4
+https://media-hls.doppiocdn.net/b-hls-28/media.mp4
+`;
 
 const routes = new Map([
+  [stripchatMasterUrl, { text: stripchatMasterText }],
+  [stripchatVariantUrl, { text: stripchatVariantText }],
   ["https://cdn.example.com/live/master.m3u8", { text: masterText }],
   ["https://cdn.example.com/live/720p/index.m3u8", { text: liveMediaText }],
   ["https://media.example.com/live.m3u8", { text: mediaText }],
@@ -82,7 +108,7 @@ const popupContext = vm.createContext({
   },
 });
 vm.runInContext(
-  popupSource + "\n;globalThis.__test = { parseHlsPlaylist, enrichHlsCandidates, mergeCandidates, classifyByUrl, isChunkFileCandidate, hasWholeFileEvidence };",
+  popupSource + "\n;globalThis.__test = { parseHlsPlaylist, enrichHlsCandidates, mergeCandidates, classifyByUrl, isChunkFileCandidate, hasWholeFileEvidence, siteResolutionMessage };",
   popupContext,
   { filename: "popup.js" },
 );
@@ -294,10 +320,257 @@ const mixedUrls = mixedEnriched.map((item) => item.url);
 assert.ok(mixedUrls.includes("https://cdn.example.com/live/master.m3u8"));
 assert.ok(mixedUrls.includes("https://cdn.example.com/live/trailer.mp4"), "whole direct file beside a playlist kept");
 
+/* ---------------- site resolver tests ---------------- */
+
+const stripchatState = {
+  viewCam: {
+    streamName: "ignored-when-id-present",
+    model: {
+      id: 296988889,
+      username: "itslittlelucia",
+      name: "Lucia",
+      isLive: true,
+      status: "public",
+      avatarUrlThumb: "https://img.doppiocdn.net/avatar.jpg",
+      previewUrlThumbBig: "https://img.doppiocdn.net/preview.jpg",
+    },
+  },
+  configV3: {
+    initialCommon: {
+      hlsStreamHost: "doppiocdn.net",
+      defaultHlsStreamHost: "doppiocdn.media",
+    },
+    static: { hlsStreamHost: "old.do" },
+  },
+};
+const stripchatHtml = `<!doctype html><html><head><script>if (window.__PRELOADED_STATE__ === undefined) { console.log("waiting"); }</script>
+<script>window.__PRELOADED_STATE__ = ${JSON.stringify(stripchatState)};</script></head><body></body></html>`;
+
+const resolverCalls = [];
+const resolverRoutes = new Map([
+  [
+    "https://stripchat.com/listmodel",
+    { text: '<html><script>window.__PRELOADED_STATE__ = {};</script></html>', contentType: "text/html" },
+  ],
+  [
+    "https://stripchat.com/api/front/v2/models?limit=50&offset=0&primaryTag=girls",
+    {
+      json: {
+        blocks: [{
+          models: [
+            { id: 7, username: "someone_else", isLive: true, status: "public" },
+            {
+              id: 123456,
+              username: "ListModel",
+              isLive: true,
+              status: "public",
+              avatarUrlThumb: "https://img.doppiocdn.net/list.jpg",
+            },
+          ],
+        }],
+      },
+    },
+  ],
+]);
+const resolverContext = vm.createContext({
+  console,
+  URL,
+  AbortController,
+  setTimeout,
+  clearTimeout,
+  Response,
+  Headers,
+  fetch: async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    resolverCalls.push({ url, init });
+    const route = resolverRoutes.get(url);
+    if (!route) {
+      throw new Error(`No resolver fetch stub for ${url}`);
+    }
+    if (route.json !== undefined) {
+      return new Response(JSON.stringify(route.json), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(route.text, {
+      status: 200,
+      headers: { "content-type": route.contentType || "text/html" },
+    });
+  },
+});
+vm.runInContext(resolversSource, resolverContext, { filename: "site-resolvers.js" });
+const sites = resolverContext.SideHosSites;
+
+const stripRoom = sites.parseRoomPage("https://stripchat.com/itslittlelucia");
+assert.equal(stripRoom.siteId, "stripchat");
+assert.equal(stripRoom.siteName, "Stripchat");
+assert.equal(stripRoom.name, "itslittlelucia");
+assert.equal(stripRoom.url, "https://stripchat.com/itslittlelucia");
+assert.equal(sites.parseRoomPage("https://stripchat.com/"), null, "home page is not a room");
+assert.equal(sites.parseRoomPage("https://stripchat.com/girls/"), null, "listing page is not a room");
+assert.equal(sites.parseRoomPage("https://stripchat.com/apps/"), null, "static page is not a room");
+assert.equal(sites.parseRoomPage("https://example.com/room"), null, "unsupported host is not a room");
+assert.equal(sites.parseRoomPage("https://chaturbate.com/some_model/").name, "some_model");
+assert.equal(sites.parseRoomPage("https://live.fc2.com/123456/").siteId, "fc2live");
+assert.equal(sites.parseRoomPage("https://www.myfreecams.com/#SomeModel").name, "SomeModel");
+assert.equal(sites.parseRoomPage("https://www.flirt4free.com/?model=SomeModel").name, "SomeModel");
+
+const parsedStripchatInfo = sites.extractStripchatStateFromHtml(stripchatHtml);
+assert.equal(parsedStripchatInfo.modelId, "296988889");
+assert.equal(parsedStripchatInfo.username, "itslittlelucia");
+assert.equal(parsedStripchatInfo.isLive, true);
+assert.equal(parsedStripchatInfo.status, "public");
+assert.equal(parsedStripchatInfo.hlsStreamHost, "doppiocdn.net", "initialCommon host wins over stale static host");
+assert.equal(parsedStripchatInfo.poster, "https://img.doppiocdn.net/avatar.jpg");
+assert.equal(
+  sites.buildStripchatMasterUrl(parsedStripchatInfo),
+  stripchatMasterUrl,
+);
+assert.equal(
+  sites.buildStripchatMasterUrl({ modelId: "9", hlsStreamHost: "bad..host" }),
+  "https://edge-hls.doppiocdn.com/hls/9/master/9_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0",
+  "unexpected host falls back to doppiocdn.com",
+);
+
+const resolvedStripchat = await sites.resolveRoomStream(stripRoom, {
+  scan: { site: { stripchat: parsedStripchatInfo } },
+});
+assert.equal(resolvedStripchat.status, "resolved");
+assert.equal(resolvedStripchat.stream.url, stripchatMasterUrl);
+assert.equal(resolvedStripchat.stream.kind, "hls");
+assert.equal(resolvedStripchat.stream.title, "itslittlelucia");
+assert.equal(resolvedStripchat.stream.poster, "https://img.doppiocdn.net/avatar.jpg");
+assert.equal(resolvedStripchat.stream.isLive, true);
+assert.equal(resolvedStripchat.stream.referer, "https://stripchat.com/itslittlelucia");
+assert.equal(
+  resolverCalls.length,
+  0,
+  "inline page state avoids an extra room-page fetch",
+);
+
+const offlineStripchat = await sites.resolveRoomStream(stripRoom, {
+  scan: { site: { stripchat: { ...parsedStripchatInfo, isLive: false } } },
+});
+assert.equal(offlineStripchat.status, "offline");
+const privateStripchat = await sites.resolveRoomStream(stripRoom, {
+  scan: { site: { stripchat: { ...parsedStripchatInfo, status: "private" } } },
+});
+assert.equal(privateStripchat.status, "private");
+
+const listRoom = sites.parseRoomPage("https://stripchat.com/listmodel");
+const listResolved = await sites.resolveRoomStream(listRoom, { scan: null });
+assert.equal(listResolved.status, "resolved");
+assert.equal(
+  listResolved.stream.url,
+  "https://edge-hls.doppiocdn.com/hls/123456/master/123456_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0",
+  "listing API fallback resolves the numeric model id",
+);
+assert.equal(listResolved.stream.title, "ListModel");
+assert.ok(
+  resolverCalls.some((call) => call.url === "https://stripchat.com/listmodel" && call.init.credentials === "include"),
+  "room page fetch sends cookies",
+);
+assert.ok(
+  resolverCalls.some((call) => call.url.includes("/api/front/v2/models?limit=50&offset=0")),
+  "listing fallback uses the accepted limit=50 page size",
+);
+
+// A resolved StripChat room replaces all preview/template noise with the
+// canonical master playlist, and enrich probes it as a live master.
+const stripchatScan = {
+  title: "itslittlelucia - StripChat",
+  site: { stripchat: parsedStripchatInfo },
+  videos: [{
+    url: "blob:https://stripchat.com/123",
+    urls: ["blob:https://stripchat.com/123"],
+    isBlob: true,
+    title: "Live",
+  }],
+  playlists: [
+    "https://edge-hls.{cdnHost}/hls/{streamName}/master/{streamName}{suffix}.m3u8",
+    "https://preview.doppiocdn.net/other-model/master.m3u8",
+  ],
+  resources: [],
+};
+const stripchatNetwork = [
+  {
+    url: "https://preview.doppiocdn.net/other-model/master.m3u8",
+    kind: "hls",
+    contentType: "application/vnd.apple.mpegurl",
+    resourceType: "xmlhttprequest",
+    httpStatus: 200,
+    from: "network",
+  },
+];
+const stripchatResolution = { room: stripRoom, result: resolvedStripchat };
+const stripchatMerged = popup.mergeCandidates(
+  { id: 20, title: "itslittlelucia - StripChat", url: "https://stripchat.com/itslittlelucia" },
+  stripchatNetwork,
+  stripchatScan,
+  stripchatResolution,
+);
+assert.deepEqual(
+  [...stripchatMerged.supported.map((item) => item.url)],
+  [stripchatMasterUrl],
+  "only the resolver's canonical stream is offered on a StripChat room page",
+);
+assert.equal(stripchatMerged.supported[0].from.includes("site"), true);
+assert.equal(stripchatMerged.supported[0].siteName, "Stripchat");
+assert.equal(stripchatMerged.supported[0].title, "itslittlelucia");
+assert.equal(stripchatMerged.supported[0].isLive, true);
+assert.equal(stripchatMerged.supported[0].poster, "https://img.doppiocdn.net/avatar.jpg");
+assert.equal(stripchatMerged.unsupported.length, 0, "resolved stream suppresses the blob-player warning");
+assert.equal(stripchatMerged.chunkCount, 0);
+const stripchatEnriched = await popup.enrichHlsCandidates(stripchatMerged.supported);
+assert.equal(stripchatEnriched.length, 1);
+assert.equal(stripchatEnriched[0].url, stripchatMasterUrl);
+assert.equal(stripchatEnriched[0].playlistType, "master");
+assert.equal(stripchatEnriched[0].isLive, true, "LIVE propagates from the MOUFLON variant");
+assert.ok(
+  calls.some((call) => call.url === stripchatMasterUrl && call.init.credentials === "include"),
+  "StripChat master was probed with cookies",
+);
+assert.ok(
+  calls.some((call) => call.url === stripchatVariantUrl),
+  "StripChat variant was probed for live metadata",
+);
+
+// Offline/private rooms suppress unrelated preview streams and explain why.
+const offlineMerged = popup.mergeCandidates(
+  { id: 21, title: "itslittlelucia - StripChat", url: "https://stripchat.com/itslittlelucia" },
+  stripchatNetwork,
+  stripchatScan,
+  { room: stripRoom, result: offlineStripchat },
+);
+assert.deepEqual([...offlineMerged.supported], []);
+assert.deepEqual([...offlineMerged.unsupported], []);
+const offlineMessage = popup.siteResolutionMessage({ room: stripRoom, result: offlineStripchat });
+assert.equal(offlineMessage.summary, "Stream is offline");
+assert.equal(offlineMessage.title, "Stripchat room is offline");
+
+// A resolver transport error keeps generic candidates as a fallback.
+const errorResolution = { room: stripRoom, result: { status: "error", detail: "network down" } };
+const errorMerged = popup.mergeCandidates(
+  { id: 22, title: "itslittlelucia - StripChat", url: "https://stripchat.com/itslittlelucia" },
+  [{
+    url: "https://cdn.example.com/live/master.m3u8",
+    kind: "hls",
+    contentType: "application/vnd.apple.mpegurl",
+    resourceType: "xmlhttprequest",
+    httpStatus: 200,
+    from: "network",
+  }],
+  { title: "itslittlelucia - StripChat", videos: [], resources: [], playlists: [] },
+  errorResolution,
+);
+assert.ok(errorMerged.supported.some((item) => item.url === "https://cdn.example.com/live/master.m3u8"));
+assert.equal(popup.siteResolutionMessage(errorResolution).summary, "Couldn't resolve stream");
+
 /* ---------------- content.js tests ---------------- */
 
 let listener = null;
-const html = String.raw`<html><body><video></video><script>window.__STATE__ = {"hls":"https:\/\/cdn.example.com\/live\/master.m3u8?token=abc&amp;x=1","rel":"\/streams\/live.m3u8","rel2":"/other/live.m3u8","escaped":"https://cdn2.example.com\u002Flive\u002Fplay.m3u8","proto":"\/\/cdn3.example.com\/live\/x.m3u8"};</script></body></html>`;
+const html = String.raw`<html><body><video></video><script>window.__STATE__ = {"hls":"https:\/\/cdn.example.com\/live\/master.m3u8?token=abc&amp;x=1","rel":"\/streams\/live.m3u8","rel2":"/other/live.m3u8","escaped":"https://cdn2.example.com\u002Flive\u002Fplay.m3u8","proto":"\/\/cdn3.example.com\/live\/x.m3u8","template":"https:\/\/edge-hls.{cdnHost}\/hls\/{streamName}\/master\/{streamName}{suffix}.m3u8"};</script></body></html>`;
 const contentContext = vm.createContext({
   console,
   URL,
@@ -319,6 +592,35 @@ assert.ok(scanResult.playlists.includes("https://example.com/streams/live.m3u8")
 assert.ok(scanResult.playlists.includes("https://example.com/other/live.m3u8"));
 assert.ok(scanResult.playlists.includes("https://cdn2.example.com/live/play.m3u8"));
 assert.ok(scanResult.playlists.includes("https://cdn3.example.com/live/x.m3u8"));
+assert.ok(
+  scanResult.playlists.every((playlist) => !playlist.includes("{") && !playlist.includes("%7B")),
+  "URL templates with {placeholders} are ignored",
+);
+
+// StripChat room pages expose their stream id and host in __PRELOADED_STATE__.
+let stripchatListener = null;
+const stripchatContentContext = vm.createContext({
+  console,
+  URL,
+  Promise,
+  document: {
+    documentElement: { innerHTML: `<html><body><script>window.__PRELOADED_STATE__ = ${JSON.stringify(stripchatState)};</script></body></html>` },
+    title: "itslittlelucia - StripChat",
+    querySelectorAll: (selector) => (selector === "script"
+      ? [{ textContent: `window.__PRELOADED_STATE__ = ${JSON.stringify(stripchatState)};` }]
+      : []),
+  },
+  location: { href: "https://stripchat.com/itslittlelucia", hostname: "stripchat.com" },
+  performance: { getEntriesByType: () => [] },
+  browser: { runtime: { onMessage: { addListener: (fn) => { stripchatListener = fn; } } } },
+});
+vm.runInContext(contentSource, stripchatContentContext, { filename: "content.js" });
+const stripchatContentScan = await stripchatListener({ type: "sidehos:scan" });
+assert.equal(stripchatContentScan.site.stripchat.modelId, "296988889");
+assert.equal(stripchatContentScan.site.stripchat.isLive, true);
+assert.equal(stripchatContentScan.site.stripchat.hlsStreamHost, "doppiocdn.net");
+assert.equal(stripchatContentScan.site.stripchat.poster, "https://img.doppiocdn.net/avatar.jpg");
+assert.equal(stripchatContentScan.site.stripchat.username, "itslittlelucia");
 
 /* ---------------- background.js tests ---------------- */
 
@@ -359,6 +661,8 @@ const classifyCases = [
   ["https://cdn.example.com/live/video.mp4", "video/mp4", "file"],
   ["https://cdn.example.com/live/movie.mp4", "video/mp4", "file"],
   ["https://cdn.example.com/live/master.m3u8", "text/plain", "hls"],
+  ["https://edge-hls.doppiocdn.net/ping.m3u8", "application/vnd.apple.mpegurl", null],
+  ["https://cdn.example.com/healthcheck.m3u8", "application/vnd.apple.mpegurl", null],
   ["https://cdn.example.com/live/stream.m3u8", "application/vnd.apple.mpegurl", "hls"],
   ["https://cdn.example.com/live/playlist?token=1", "application/x-mpegurl", "hls"],
   ["https://cdn.example.com/live/manifest.mpd", "application/dash+xml", "dash"],

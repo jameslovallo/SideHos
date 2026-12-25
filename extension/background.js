@@ -62,6 +62,10 @@ const BLOCKED_CONTENT_TYPES = new Set([
 const SEGMENT_NAME_PATTERN =
   /^(?:init|seg|segment|chunk|fragment|frag|part|slice|piece|fileSequence)[-_]?\d*(?:[-_](?:stream|video|audio)\d+)?(?:[-_]\d+)?\.(mp4|m4v|m4s|ts)$/i;
 
+// Health-check playlists (StripChat's edge-hls.../ping.m3u8, for example)
+// answer #EXTM3U but are not a playable stream.
+const NOISE_PLAYLIST_NAME_PATTERN = /^(?:ping|health(?:check)?)\.m3u8$/i;
+
 const CAPTURED_REQUEST_HEADERS = new Set([
   "referer", "origin", "user-agent", "authorization", "cookie",
 ]);
@@ -274,7 +278,8 @@ function classifyCandidate(url, contentType) {
   const ext = extensionOf(url);
 
   if (HLS_CONTENT_TYPES.has(ct) || (HLS_EXTENSIONS.has(ext) && !BLOCKED_CONTENT_TYPE_PREFIXES.some((p) => ct.startsWith(p)))) {
-    if (SEGMENT_NAME_PATTERN.test(fileNameOf(url))) {
+    const name = fileNameOf(url);
+    if (SEGMENT_NAME_PATTERN.test(name) || NOISE_PLAYLIST_NAME_PATTERN.test(name)) {
       return null;
     }
     return "hls";

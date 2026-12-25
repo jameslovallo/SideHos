@@ -69,6 +69,7 @@ const state = {
   chunkCount: 0,
   notice: null,
   pageTitle: "",
+  siteResolution: null,
 };
 
 let els = {};
@@ -125,8 +126,18 @@ function cleanTitle(value) {
   if (typeof value !== "string") {
     return "";
   }
-  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    // Browser tabs prefix unread counts, e.g. "(7) Model - Site".
+    .replace(/^\(\d+\)\s+/, "");
   return cleaned.length > 180 ? cleaned.slice(0, 180).trim() : cleaned;
+}
+
+function isNoisePlaylistUrl(url) {
+  const name = fileNameOf(url);
+  return /^(?:ping|health(?:check)?)\.m3u8$/i.test(name);
 }
 
 function isGenericTitle(value) {
@@ -337,6 +348,62 @@ function isSourceOnly(item) {
   return item.from.length > 0 && item.from.every((origin) => origin === "source");
 }
 
+/**
+ * Turns a site resolver's failure/status result into popup copy. Resolved
+ * rooms return null because they are handled as ordinary stream candidates.
+ */
+function siteResolutionMessage(siteResolution) {
+  if (!siteResolution || !siteResolution.result || siteResolution.result.status === "resolved") {
+    return null;
+  }
+  const result = siteResolution.result;
+  const room = siteResolution.room || {};
+  const siteName = room.siteName || "Room";
+  const detail = typeof result.detail === "string" ? result.detail : "";
+  switch (result.status) {
+    case "offline":
+      return {
+        summary: "Stream is offline",
+        title: `${siteName} room is offline`,
+        detail: detail || "This room is not live right now. Start the stream or try another room.",
+      };
+    case "private":
+      return {
+        summary: "Stream is not public",
+        title: `${siteName} room isn't public`,
+        detail: detail || "This room is in a private or group show, so there is no public stream to send.",
+      };
+    case "error":
+      return {
+        summary: "Couldn't resolve stream",
+        title: `${siteName} lookup failed`,
+        detail: detail || "The site did not answer. Start playback in the tab and press refresh to try again.",
+      };
+    case "unavailable":
+    case "not-found":
+    default:
+      return {
+        summary: "No playable stream",
+        title: `No playable ${siteName} stream found`,
+        detail: detail || "The site did not return a public live stream for this room.",
+      };
+  }
+}
+
+/** Runs the ShowMo-style room resolver for supported sites. */
+async function resolveSiteStream(tab, scan) {
+  const sites = globalThis.SideHosSites;
+  if (!sites || !tab || typeof tab.url !== "string") {
+    return null;
+  }
+  const room = sites.parseRoomPage(tab.url);
+  if (!room) {
+    return null;
+  }
+  const result = await sites.resolveRoomStream(room, { scan: scan || null });
+  return { room, result: result || { status: "not-found" } };
+}
+
 function looksLikeSegmentFile(url) {
   const name = fileNameOf(url);
   return SEGMENT_FILE_NAME.test(name) || NUMERIC_FILE_NAME.test(name);
@@ -465,7 +532,9 @@ async function enrichHlsCandidates(items) {
 
     const info = probe.info;
     item.playlistType = info.isMaster ? "master" : "media";
-    item.isLive = Boolean(info.isLive);
+    // Master playlists have no media markers, so never clear a LIVE flag the
+    // site resolver already supplied until a variant proves VOD.
+    item.isLive = Boolean(info.isLive) || (info.isMaster && Boolean(item.isLive));
     if (info.isMedia) {
       probedMedia.set(item.url, info);
     }
@@ -839,10 +908,21 @@ function deriveDefaultTitle(item) {
   return host ? `Video from ${host}` : "Video";
 }
 
-function mergeCandidates(tab, networkCandidates, scan) {
+function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
   const items = new Map();
   const order = [];
   const pageTitle = cleanTitle((scan && scan.title) || (tab && tab.title) || "");
+  const siteResult = siteResolution && siteResolution.result ? siteResolution.result : null;
+  const siteRoom = siteResolution && siteResolution.room ? siteResolution.room : null;
+  const resolvedStream = siteResult && siteResult.status === "resolved" ? siteResult.stream : null;
+  // A resolver-backed room is authoritative, just like ShowMo: only its
+  // canonical stream is offered. When the site explicitly says the room is
+  // offline/private/unavailable, unrelated preview streams on the page are
+  // hidden instead of being offered as if they belonged to the room.
+  const suppressGenericCandidates = Boolean(siteResult && [
+    "offline", "private", "unavailable", "not-found",
+  ].includes(siteResult.status));
+  const authoritativeSite = Boolean(resolvedStream) || suppressGenericCandidates;
 
   function addSupported(raw) {
     if (!raw || typeof raw.url !== "string") {
@@ -869,6 +949,9 @@ function mergeCandidates(tab, networkCandidates, scan) {
     if (!kind) {
       return null;
     }
+    if (kind === "hls" && raw.from !== "site" && isNoisePlaylistUrl(url)) {
+      return null;
+    }
 
     let item = items.get(url);
     if (!item) {
@@ -886,6 +969,9 @@ function mergeCandidates(tab, networkCandidates, scan) {
         httpStatus: null,
         initiatorType: "",
         wholeFile: false,
+        isLive: false,
+        siteId: "",
+        siteName: "",
         from: [],
         referer: "",
         origin: "",
@@ -930,6 +1016,15 @@ function mergeCandidates(tab, networkCandidates, scan) {
     if (raw.wholeFile) {
       item.wholeFile = true;
     }
+    if (raw.isLive) {
+      item.isLive = true;
+    }
+    if (raw.siteId && !item.siteId) {
+      item.siteId = raw.siteId;
+    }
+    if (raw.siteName && !item.siteName) {
+      item.siteName = raw.siteName;
+    }
     if (raw.headers && typeof raw.headers === "object") {
       for (const [name, value] of Object.entries(raw.headers)) {
         if (typeof value === "string" && !(name in item.headers)) {
@@ -938,6 +1033,39 @@ function mergeCandidates(tab, networkCandidates, scan) {
       }
     }
     return item;
+  }
+
+  // 0. Canonical stream from the site's own room resolver (ShowMo parity).
+  if (resolvedStream) {
+    const siteName = siteRoom && siteRoom.siteName ? siteRoom.siteName : "";
+    const roomName = siteRoom && siteRoom.name ? siteRoom.name : "";
+    addSupported({
+      url: resolvedStream.url,
+      kind: resolvedStream.kind || "hls",
+      from: "site",
+      title: resolvedStream.title || (siteName && roomName ? `${siteName} - ${roomName}` : siteName),
+      poster: resolvedStream.poster || null,
+      isLive: resolvedStream.isLive !== false,
+      referer: resolvedStream.referer || (siteRoom && siteRoom.url) || "",
+      headers: resolvedStream.headers || {},
+      siteId: siteRoom ? siteRoom.siteId : "",
+      siteName,
+    });
+  }
+
+  if (authoritativeSite) {
+    const supported = [];
+    for (const url of order) {
+      const item = items.get(url);
+      if (!item) {
+        continue;
+      }
+      if (!item.title) {
+        item.title = !isGenericTitle(pageTitle) ? pageTitle : deriveDefaultTitle(item);
+      }
+      supported.push(item);
+    }
+    return { supported, unsupported: [], chunkCount: 0, pageTitle };
   }
 
   // 1. Network candidates observed by the background event page.
@@ -1401,7 +1529,11 @@ function renderVideoCard(item) {
   if (size) {
     meta.append(el("span", "meta-tag", size));
   }
-  if (item.from.length === 1 && (item.from[0] === "page" || item.from[0] === "source")) {
+  if (item.from.includes("site")) {
+    const tag = el("span", "meta-tag", item.siteName ? `resolved by ${item.siteName}` : "resolved by site");
+    tag.title = "Resolved from the site's own room data instead of guessing from page traffic";
+    meta.append(tag);
+  } else if (item.from.length === 1 && (item.from[0] === "page" || item.from[0] === "source")) {
     const fromSource = item.from[0] === "source";
     const tag = el("span", "meta-tag", fromSource ? "from page source" : "from page");
     tag.title = fromSource
@@ -1486,13 +1618,17 @@ function render() {
     return;
   }
 
+  const siteMessage = siteResolutionMessage(state.siteResolution);
+
   // Toolbar summary and Add all button.
   if (state.loading) {
     els.summaryText.textContent = "Looking for videos…";
   } else if (state.supported.length === 0) {
-    els.summaryText.textContent = state.chunkCount > 0
-      ? "Only stream fragments found"
-      : "No transferable video found";
+    els.summaryText.textContent = siteMessage
+      ? siteMessage.summary
+      : state.chunkCount > 0
+        ? "Only stream fragments found"
+        : "No transferable video found";
   } else {
     const liveCount = state.supported.filter((item) => item.isLive).length;
     if (liveCount === state.supported.length) {
@@ -1527,7 +1663,9 @@ function render() {
     els.videoList.append(renderPlaceholder("Scanning this page…", "Looking at network requests, video elements and loaded resources."));
   } else if (state.supported.length === 0) {
     const restricted = !state.tab || !state.tab.url || !/^(https?|file):/i.test(state.tab.url);
-    if (restricted) {
+    if (siteMessage) {
+      els.videoList.append(renderPlaceholder(siteMessage.title, siteMessage.detail));
+    } else if (restricted) {
       els.videoList.append(renderPlaceholder(
         "This page can't be inspected",
         "Firefox doesn't let extensions scan browser or add-on pages. Open a regular website tab with a video and press refresh.",
@@ -1565,6 +1703,7 @@ async function refreshAll(showLoading) {
   }
 
   state.notice = null;
+  state.siteResolution = null;
   if (showLoading) {
     state.loading = true;
   }
@@ -1583,6 +1722,7 @@ async function refreshAll(showLoading) {
       state.supported = [];
       state.unsupported = [];
       state.chunkCount = 0;
+      state.siteResolution = null;
       return;
     }
 
@@ -1594,6 +1734,7 @@ async function refreshAll(showLoading) {
       state.supported = [];
       state.unsupported = [];
       state.chunkCount = 0;
+      state.siteResolution = null;
       state.statusByUrl = new Map();
       return;
     }
@@ -1621,11 +1762,29 @@ async function refreshAll(showLoading) {
     }
     state.statusByUrl = statusByUrl;
 
-    const merged = mergeCandidates(state.tab, networkCandidates, scan);
+    // Supported live-cam sites get the same dedicated room resolvers ShowMo
+    // uses, rather than treating every preview loop on the page as a stream.
+    state.siteResolution = await resolveSiteStream(state.tab, scan);
+
+    const merged = mergeCandidates(state.tab, networkCandidates, scan, state.siteResolution);
     state.supported = await enrichHlsCandidates(merged.supported);
     state.unsupported = merged.unsupported;
     state.chunkCount = merged.chunkCount || 0;
     state.pageTitle = merged.pageTitle;
+
+    if (state.siteResolution &&
+        state.siteResolution.result &&
+        state.siteResolution.result.status === "error" &&
+        merged.supported.length > 0) {
+      const siteName = state.siteResolution.room && state.siteResolution.room.siteName
+        ? state.siteResolution.room.siteName
+        : "Site";
+      const detail = state.siteResolution.result.detail || "Unknown error.";
+      state.notice = {
+        kind: "warning",
+        text: `${siteName} lookup failed: ${detail} Showing streams detected on this page instead.`,
+      };
+    }
 
     // Re-apply "Added" state now that the list exists (kept in the map above).
     for (const item of state.supported) {
