@@ -567,10 +567,45 @@ const errorMerged = popup.mergeCandidates(
 assert.ok(errorMerged.supported.some((item) => item.url === "https://cdn.example.com/live/master.m3u8"));
 assert.equal(popup.siteResolutionMessage(errorResolution).summary, "Couldn't resolve stream");
 
+// Health-check playlists are never offered, and browser unread prefixes are
+// stripped from page/video titles.
+const noiseMerged = popup.mergeCandidates(
+  { id: 23, title: "(7) Rakses2 Cam Model: Free Live Sex Show & Chat | Stripchat", url: "https://stripchat.com/Rakses2" },
+  [
+    {
+      url: "https://edge-hls.doppiocdn.net/ping.m3u8",
+      kind: "hls",
+      contentType: "application/vnd.apple.mpegurl",
+      resourceType: "xmlhttprequest",
+      httpStatus: 200,
+      from: "network",
+    },
+    {
+      url: "https://media-hls.doppiocdn.net/b-hls-32/221643316/221643316_480p.m3u8?playlistType=lowLatency",
+      kind: "hls",
+      contentType: "application/vnd.apple.mpegurl",
+      resourceType: "xmlhttprequest",
+      httpStatus: 200,
+      from: "network",
+    },
+  ],
+  { title: "(7) Rakses2 Cam Model: Free Live Sex Show & Chat | Stripchat", videos: [], resources: [], playlists: [] },
+);
+assert.deepEqual(
+  [...noiseMerged.supported.map((item) => item.url)],
+  ["https://media-hls.doppiocdn.net/b-hls-32/221643316/221643316_480p.m3u8?playlistType=lowLatency"],
+  "ping/health-check playlists are filtered out",
+);
+assert.equal(
+  noiseMerged.supported[0].title,
+  "Rakses2 Cam Model: Free Live Sex Show & Chat | Stripchat",
+  "leading unread count is removed from the fallback title",
+);
+
 /* ---------------- content.js tests ---------------- */
 
 let listener = null;
-const html = String.raw`<html><body><video></video><script>window.__STATE__ = {"hls":"https:\/\/cdn.example.com\/live\/master.m3u8?token=abc&amp;x=1","rel":"\/streams\/live.m3u8","rel2":"/other/live.m3u8","escaped":"https://cdn2.example.com\u002Flive\u002Fplay.m3u8","proto":"\/\/cdn3.example.com\/live\/x.m3u8","template":"https:\/\/edge-hls.{cdnHost}\/hls\/{streamName}\/master\/{streamName}{suffix}.m3u8"};</script></body></html>`;
+const html = String.raw`<html><body><video></video><script>window.__STATE__ = {"hls":"https:\/\/cdn.example.com\/live\/master.m3u8?token=abc&amp;x=1","rel":"\/streams\/live.m3u8","rel2":"/other/live.m3u8","escaped":"https://cdn2.example.com\u002Flive\u002Fplay.m3u8","proto":"\/\/cdn3.example.com\/live\/x.m3u8","template":"https:\/\/edge-hls.{cdnHost}\/hls\/{streamName}\/master\/{streamName}{suffix}.m3u8","ping":"https:\/\/edge-hls.doppiocdn.net\/ping.m3u8"};</script></body></html>`;
 const contentContext = vm.createContext({
   console,
   URL,
@@ -595,6 +630,10 @@ assert.ok(scanResult.playlists.includes("https://cdn3.example.com/live/x.m3u8"))
 assert.ok(
   scanResult.playlists.every((playlist) => !playlist.includes("{") && !playlist.includes("%7B")),
   "URL templates with {placeholders} are ignored",
+);
+assert.ok(
+  scanResult.playlists.every((playlist) => !/\/ping\.m3u8$/i.test(playlist)),
+  "health-check ping playlists are ignored",
 );
 
 // StripChat room pages expose their stream id and host in __PRELOADED_STATE__.
