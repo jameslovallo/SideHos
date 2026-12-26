@@ -305,6 +305,35 @@
     };
   }
 
+  function stripchatInfoMatchesLocation(info) {
+    if (!info) {
+      return false;
+    }
+    const username = typeof info.username === "string" ? info.username.trim().toLowerCase() : "";
+    if (!username) {
+      return true;
+    }
+    try {
+      const pathname = typeof location.pathname === "string" ? location.pathname : "";
+      if (!pathname) {
+        return true;
+      }
+      const segments = pathname
+        .split("/")
+        .filter(Boolean)
+        .map((segment) => {
+          try {
+            return decodeURIComponent(segment).toLowerCase();
+          } catch {
+            return segment.toLowerCase();
+          }
+        });
+      return segments.includes(username);
+    } catch {
+      return true;
+    }
+  }
+
   function extractStripchatInfoFromText(text) {
     if (typeof text !== "string" || !text.includes("__PRELOADED_STATE__")) {
       return null;
@@ -352,7 +381,7 @@
           continue;
         }
         const info = extractStripchatInfoFromText(text);
-        if (info) {
+        if (stripchatInfoMatchesLocation(info)) {
           return info;
         }
       }
@@ -362,7 +391,10 @@
 
     try {
       const html = document.documentElement ? document.documentElement.innerHTML : "";
-      return extractStripchatInfoFromText(html);
+      const info = extractStripchatInfoFromText(html);
+      // StripChat keeps the previous room's state script during client-side
+      // navigation; only report state whose username matches this URL.
+      return stripchatInfoMatchesLocation(info) ? info : null;
     } catch {
       return null;
     }

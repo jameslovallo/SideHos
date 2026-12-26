@@ -107,6 +107,7 @@ const popupContext = vm.createContext({
     });
   },
 });
+vm.runInContext(resolversSource, popupContext, { filename: "site-resolvers.js" });
 vm.runInContext(
   popupSource + "\n;globalThis.__test = { parseHlsPlaylist, enrichHlsCandidates, mergeCandidates, classifyByUrl, isChunkFileCandidate, hasWholeFileEvidence, siteResolutionMessage };",
   popupContext,
@@ -371,6 +372,29 @@ const resolverRoutes = new Map([
       },
     },
   ],
+  [
+    "https://stripchat.com/Creamykat",
+    {
+      text: `<!doctype html><html><head><script>window.__PRELOADED_STATE__ = ${JSON.stringify({
+        viewCam: {
+          streamName: "",
+          model: {
+            id: 296119701,
+            username: "Creamykat",
+            name: "Creamy",
+            isLive: true,
+            status: "public",
+          },
+        },
+        configV3: { initialCommon: { hlsStreamHost: "doppiocdn.net" } },
+      })};</script></head><body></body></html>`,
+      contentType: "text/html",
+    },
+  ],
+  [
+    "https://stripchat.com/blockedmodel",
+    { text: '<html><script>window.__PRELOADED_STATE__ = {};</script></html>', contentType: "text/html" },
+  ],
 ]);
 const resolverContext = vm.createContext({
   console,
@@ -476,6 +500,49 @@ assert.ok(
   "listing fallback uses the accepted limit=50 page size",
 );
 
+// A stale SPA __PRELOADED_STATE__ from a previous room must not resolve the
+// new room to the old model's stream.
+const creamyRoom = sites.parseRoomPage("https://stripchat.com/Creamykat");
+const creamyResolved = await sites.resolveRoomStream(creamyRoom, {
+  scan: { site: { stripchat: parsedStripchatInfo } },
+});
+assert.equal(creamyResolved.status, "resolved");
+assert.equal(
+  creamyResolved.stream.url,
+  "https://edge-hls.doppiocdn.net/hls/296119701/master/296119701_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0",
+  "stale room state is ignored and the current room page is fetched instead",
+);
+assert.equal(creamyResolved.stream.title, "Creamykat");
+
+// If the room page is blocked, observed HLS traffic still yields the canonical
+// master playlist (and low-latency / variant URLs canonicalise to it).
+const blockedRoom = sites.parseRoomPage("https://stripchat.com/blockedmodel");
+const blockedResolved = await sites.resolveRoomStream(blockedRoom, {
+  scan: { site: {}, playlists: [], resources: [] },
+  candidates: [{
+    url: "https://edge-hls.doppiocdn.net/hls/221643316/master/221643316_auto.m3u8?playlistType=lowLatency",
+    kind: "hls",
+  }],
+});
+assert.equal(blockedResolved.status, "resolved");
+assert.equal(
+  blockedResolved.stream.url,
+  "https://edge-hls.doppiocdn.net/hls/221643316/master/221643316_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0",
+  "observed StripChat HLS URL resolves when the room page has no state",
+);
+assert.equal(
+  sites.canonicalizeStripchatHlsUrl(
+    "https://media-hls.doppiocdn.net/b-hls-34/221643316/221643316_720p.m3u8?playlistType=lowLatency&preferredVideoCodec=h264&psch=v2&pkey=NTK9aqcLmNFMWrpQ",
+  ),
+  "https://edge-hls.doppiocdn.net/hls/221643316/master/221643316_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0",
+  "StripChat variant playlists canonicalise to the standard master",
+);
+assert.equal(
+  sites.canonicalizeStripchatHlsUrl("https://preview.doppiocdn.net/other-model/master.m3u8"),
+  "",
+  "unrelated preview URLs are not rewritten",
+);
+
 // A resolved StripChat room replaces all preview/template noise with the
 // canonical master playlist, and enrich probes it as a live master.
 const stripchatScan = {
@@ -567,6 +634,29 @@ const errorMerged = popup.mergeCandidates(
 assert.ok(errorMerged.supported.some((item) => item.url === "https://cdn.example.com/live/master.m3u8"));
 assert.equal(popup.siteResolutionMessage(errorResolution).summary, "Couldn't resolve stream");
 
+// An inconclusive resolver result (not-found) must also fall back to captured
+// HLS traffic instead of hiding a playable stream behind "No playable stream".
+const notFoundResolution = { room: stripRoom, result: { status: "not-found" } };
+const notFoundMerged = popup.mergeCandidates(
+  { id: 24, title: "itslittlelucia - StripChat", url: "https://stripchat.com/itslittlelucia" },
+  [{
+    url: "https://media-hls.doppiocdn.net/b-hls-34/296988889/296988889_720p.m3u8?playlistType=lowLatency&preferredVideoCodec=h264&psch=v2&pkey=NTK9aqcLmNFMWrpQ",
+    kind: "hls",
+    contentType: "application/vnd.apple.mpegurl",
+    resourceType: "xmlhttprequest",
+    httpStatus: 200,
+    from: "network",
+  }],
+  { title: "itslittlelucia - StripChat", videos: [], resources: [], playlists: [] },
+  notFoundResolution,
+);
+assert.deepEqual(
+  [...notFoundMerged.supported.map((item) => item.url)],
+  [stripchatMasterUrl],
+  "not-found falls back to the canonical master built from captured traffic",
+);
+assert.equal(notFoundMerged.supported[0].from.includes("network"), true);
+
 // Health-check playlists are never offered, and browser unread prefixes are
 // stripped from page/video titles.
 const noiseMerged = popup.mergeCandidates(
@@ -593,8 +683,8 @@ const noiseMerged = popup.mergeCandidates(
 );
 assert.deepEqual(
   [...noiseMerged.supported.map((item) => item.url)],
-  ["https://media-hls.doppiocdn.net/b-hls-32/221643316/221643316_480p.m3u8?playlistType=lowLatency"],
-  "ping/health-check playlists are filtered out",
+  ["https://edge-hls.doppiocdn.net/hls/221643316/master/221643316_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0"],
+  "ping/health-check playlists are filtered out and the variant becomes the canonical master",
 );
 assert.equal(
   noiseMerged.supported[0].title,
@@ -661,6 +751,36 @@ assert.equal(stripchatContentScan.site.stripchat.hlsStreamHost, "doppiocdn.net")
 assert.equal(stripchatContentScan.site.stripchat.poster, "https://img.doppiocdn.net/avatar.jpg");
 assert.equal(stripchatContentScan.site.stripchat.username, "itslittlelucia");
 
+// StripChat keeps the old room's state script after client-side navigation;
+// content.js must not report that stale state for the new room URL.
+let staleStripchatListener = null;
+const staleStripchatContext = vm.createContext({
+  console,
+  URL,
+  Promise,
+  document: {
+    documentElement: { innerHTML: `<html><body><script>window.__PRELOADED_STATE__ = ${JSON.stringify(stripchatState)};</script></body></html>` },
+    title: "Creamykat - StripChat",
+    querySelectorAll: (selector) => (selector === "script"
+      ? [{ textContent: `window.__PRELOADED_STATE__ = ${JSON.stringify(stripchatState)};` }]
+      : []),
+  },
+  location: {
+    href: "https://stripchat.com/Creamykat",
+    hostname: "stripchat.com",
+    pathname: "/Creamykat",
+  },
+  performance: { getEntriesByType: () => [] },
+  browser: { runtime: { onMessage: { addListener: (fn) => { staleStripchatListener = fn; } } } },
+});
+vm.runInContext(contentSource, staleStripchatContext, { filename: "content.js" });
+const staleStripchatScan = await staleStripchatListener({ type: "sidehos:scan" });
+assert.equal(
+  staleStripchatScan.site.stripchat,
+  undefined,
+  "stale StripChat state for a different room is ignored",
+);
+
 /* ---------------- background.js tests ---------------- */
 
 const noop = { addListener() {} };
@@ -680,11 +800,11 @@ const backgroundContext = vm.createContext({
       onCompleted: noop,
       onErrorOccurred: noop,
     },
-    tabs: { onRemoved: noop },
+    tabs: { onUpdated: noop, onRemoved: noop },
   },
 });
 vm.runInContext(
-  backgroundSource + "\n;globalThis.__test = { classifyCandidate, onBeforeSendHeaders, onHeadersReceived, getCandidatesForTab };",
+  backgroundSource + "\n;globalThis.__test = { classifyCandidate, onBeforeSendHeaders, onHeadersReceived, getCandidatesForTab, onTabUpdated };",
   backgroundContext,
   { filename: "background.js" },
 );
@@ -775,5 +895,53 @@ const capturedMerged = popup.mergeCandidates(
 );
 assert.deepEqual([...capturedMerged.supported.map((item) => item.url)], ["https://cdn.example.com/media/movie.mp4"]);
 assert.equal(capturedMerged.chunkCount, 1);
+
+// SPA navigation: tabs.onUpdated resets the tab's captures on a route change
+// so traffic captured for the new room survives after the reset while the old
+// room's captures do not leak across.
+const oldRoomUrl = "https://stripchat.com/Premium_destruction";
+const newRoomUrl = "https://stripchat.com/Creamykat";
+await bg.getCandidatesForTab(11, oldRoomUrl);
+const spaHeaders = [{ name: "Referer", value: oldRoomUrl }];
+bg.onBeforeSendHeaders({
+  requestId: "req-old-room",
+  tabId: 11,
+  url: "https://edge-hls.doppiocdn.net/hls/248987051/master/248987051_auto.m3u8?playlistType=lowLatency",
+  method: "GET",
+  type: "xmlhttprequest",
+  requestHeaders: spaHeaders,
+});
+bg.onHeadersReceived({
+  requestId: "req-old-room",
+  tabId: 11,
+  url: "https://edge-hls.doppiocdn.net/hls/248987051/master/248987051_auto.m3u8?playlistType=lowLatency",
+  statusCode: 200,
+  type: "xmlhttprequest",
+  responseHeaders: [{ name: "Content-Type", value: "application/vnd.apple.mpegurl" }],
+});
+await bg.onTabUpdated(11, { url: newRoomUrl });
+bg.onBeforeSendHeaders({
+  requestId: "req-new-room",
+  tabId: 11,
+  url: "https://edge-hls.doppiocdn.net/hls/296119701/master/296119701_auto.m3u8?playlistType=lowLatency",
+  method: "GET",
+  type: "xmlhttprequest",
+  requestHeaders: [{ name: "Referer", value: "https://stripchat.com/" }],
+});
+bg.onHeadersReceived({
+  requestId: "req-new-room",
+  tabId: 11,
+  url: "https://edge-hls.doppiocdn.net/hls/296119701/master/296119701_auto.m3u8?playlistType=lowLatency",
+  statusCode: 200,
+  type: "xmlhttprequest",
+  responseHeaders: [{ name: "Content-Type", value: "application/vnd.apple.mpegurl" }],
+});
+const spaCandidates = await bg.getCandidatesForTab(11, newRoomUrl);
+assert.deepEqual(
+  [...spaCandidates.candidates.map((item) => item.url)],
+  ["https://edge-hls.doppiocdn.net/hls/296119701/master/296119701_auto.m3u8?playlistType=lowLatency"],
+  "SPA route change keeps only candidates captured for the current room",
+);
+assert.equal(spaCandidates.pageUrl, newRoomUrl);
 
 console.log("ALL EXTENSION LOGIC TESTS PASSED");

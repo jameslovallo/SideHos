@@ -314,6 +314,122 @@
     return `https://edge-hls.${host}/hls/${encoded}/master/${encoded}_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0`;
   }
 
+  /**
+   * Recognises a StripChat Doppio CDN master/variant playlist URL and returns
+   * the model id + stream host needed to reconstruct the canonical standard
+   * master playlist. StripChat's browser player uses low-latency variants
+   * whose URLs depend on query tokens; the canonical standard master stays
+   * playable after the browser tab closes.
+   */
+  function parseStripchatCdnUrl(url) {
+    if (!isHttpUrl(url)) {
+      return null;
+    }
+    let parsed;
+    try {
+      parsed = new URL(url.trim());
+    } catch {
+      return null;
+    }
+    const hostMatch = /^(?:edge|media)-hls\.(.+)$/i.exec(parsed.hostname);
+    if (!hostMatch) {
+      return null;
+    }
+    const baseHost = hostMatch[1].toLowerCase().replace(/\.$/, "");
+    if (!/(^|\.)doppiocdn\.(?:net|com)$/.test(baseHost)) {
+      return null;
+    }
+    let pathMatch = /^\/hls\/([^/]+)\/master\/[^/]+\.m3u8$/i.exec(parsed.pathname);
+    if (!pathMatch) {
+      pathMatch = /^\/[^/]+\/([^/]+)\/[^/]+\.m3u8$/i.exec(parsed.pathname);
+    }
+    if (!pathMatch) {
+      return null;
+    }
+    let modelId = "";
+    try {
+      modelId = decodeURIComponent(pathMatch[1]);
+    } catch {
+      modelId = pathMatch[1];
+    }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(modelId)) {
+      return null;
+    }
+    return { modelId, hlsStreamHost: baseHost };
+  }
+
+  function canonicalizeStripchatHlsUrl(url) {
+    const info = parseStripchatCdnUrl(url);
+    return info ? buildStripchatMasterUrl(info) : "";
+  }
+
+  function stripchatInfoFromScan(scan, room) {
+    const info = scan && scan.site && scan.site.stripchat;
+    if (!info || typeof info !== "object") {
+      return null;
+    }
+    const username = typeof info.username === "string" ? info.username.trim() : "";
+    // After an SPA navigation StripChat leaves the previous room's
+    // __PRELOADED_STATE__ script in the document. Ignore that stale state when
+    // it names a different room.
+    if (username && toLower(username) !== toLower(room.name)) {
+      return null;
+    }
+    return info;
+  }
+
+  function stripchatInfoFromObservedUrls(context, room) {
+    const urlLists = [];
+    const push = (value) => {
+      if (typeof value === "string") {
+        urlLists.push(value);
+      } else if (value && typeof value === "object" && typeof value.url === "string") {
+        urlLists.push(value.url);
+      }
+    };
+    const scan = context && context.scan;
+    if (scan) {
+      if (Array.isArray(scan.playlists)) {
+        scan.playlists.forEach(push);
+      }
+      if (Array.isArray(scan.resources)) {
+        scan.resources.forEach(push);
+      }
+      if (Array.isArray(scan.videos)) {
+        for (const video of scan.videos) {
+          if (!video || typeof video !== "object") {
+            continue;
+          }
+          push(video.url);
+          if (Array.isArray(video.urls)) {
+            video.urls.forEach(push);
+          }
+        }
+      }
+    }
+    if (context && Array.isArray(context.candidates)) {
+      context.candidates.forEach(push);
+    }
+
+    for (const url of urlLists) {
+      const info = parseStripchatCdnUrl(url);
+      if (info) {
+        return {
+          source: "stripchat",
+          modelId: info.modelId,
+          streamName: "",
+          username: room.name,
+          name: "",
+          isLive: true,
+          status: "public",
+          hlsStreamHost: info.hlsStreamHost,
+          poster: "",
+        };
+      }
+    }
+    return null;
+  }
+
   function makeResolved(url, room, options = {}) {
     if (!isHttpUrl(url)) {
       return { status: "error", detail: "The site did not return a playable HLS stream URL." };
@@ -369,15 +485,27 @@
   async function resolveStripchatList(roomName) {
     // The listing endpoint rejects limit=100 (and 99+) with HTTP 400
     // "invalid 'limit' value" even though ShowMo's original resolver asked for
-    // 100. Use 50 per page and walk offsets in the same step.
-    for (let offset = 0; offset < 300; offset += 50) {
-      const data = await fetchJson(
-        `https://stripchat.com/api/front/v2/models?limit=50&offset=${offset}&primaryTag=girls`,
-        { headers: { Accept: "application/json" } },
-      );
+    // 100. It also ignores offset (every offset returns the same leading
+    // models), so query each supported category once instead of walking
+    // duplicate offset pages.
+    const tags = ["girls", "couples", "trans", "men"];
+    let succeeded = 0;
+    let lastError = null;
+    for (const tag of tags) {
+      let data;
+      try {
+        data = await fetchJson(
+          `https://stripchat.com/api/front/v2/models?limit=50&offset=0&primaryTag=${tag}`,
+          { headers: { Accept: "application/json" } },
+        );
+        succeeded += 1;
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
       const blocks = data && Array.isArray(data.blocks) ? data.blocks : null;
       if (!blocks) {
-        return null;
+        continue;
       }
       for (const block of blocks) {
         if (!block || typeof block !== "object" || !Array.isArray(block.models)) {
@@ -410,6 +538,9 @@
         }
       }
     }
+    if (succeeded === 0 && lastError) {
+      throw lastError;
+    }
     return null;
   }
 
@@ -418,9 +549,7 @@
   }
 
   async function resolveStripchat(room, context) {
-    let info = context && context.scan && context.scan.site && context.scan.site.stripchat
-      ? context.scan.site.stripchat
-      : null;
+    let info = stripchatInfoFromScan(context && context.scan, room);
 
     if (!info) {
       // ShowMo retries the room page briefly because StripChat sometimes sends
@@ -445,6 +574,18 @@
         }
       }
       info = extractStripchatStateFromHtml(html);
+      if (info && typeof info.username === "string" &&
+          info.username.trim() &&
+          toLower(info.username.trim()) !== toLower(room.name)) {
+        info = null;
+      }
+    }
+
+    if (!info) {
+      // If the room page is blocked or the tab navigated client-side, the
+      // page's own HLS traffic (captured by the background/content scripts)
+      // still carries the model id. Prefer that over the incomplete listing.
+      info = stripchatInfoFromObservedUrls(context, room);
     }
 
     if (!info) {
@@ -1189,6 +1330,7 @@
     interpretStripchatState,
     extractStripchatStateFromHtml,
     buildStripchatMasterUrl,
+    canonicalizeStripchatHlsUrl,
     resolveStripchatList,
     resolveRoomStream,
     // Exported for regression tests.

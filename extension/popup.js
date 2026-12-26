@@ -140,6 +140,14 @@ function isNoisePlaylistUrl(url) {
   return /^(?:ping|health(?:check)?)\.m3u8$/i.test(name);
 }
 
+function canonicalizeStripchatHlsUrl(url) {
+  const sites = globalThis.SideHosSites;
+  if (!sites || typeof sites.canonicalizeStripchatHlsUrl !== "function") {
+    return "";
+  }
+  return sites.canonicalizeStripchatHlsUrl(url) || "";
+}
+
 function isGenericTitle(value) {
   return !value || GENERIC_TITLES.has(value.toLowerCase());
 }
@@ -391,7 +399,7 @@ function siteResolutionMessage(siteResolution) {
 }
 
 /** Runs the ShowMo-style room resolver for supported sites. */
-async function resolveSiteStream(tab, scan) {
+async function resolveSiteStream(tab, scan, networkCandidates = []) {
   const sites = globalThis.SideHosSites;
   if (!sites || !tab || typeof tab.url !== "string") {
     return null;
@@ -400,7 +408,10 @@ async function resolveSiteStream(tab, scan) {
   if (!room) {
     return null;
   }
-  const result = await sites.resolveRoomStream(room, { scan: scan || null });
+  const result = await sites.resolveRoomStream(room, {
+    scan: scan || null,
+    candidates: Array.isArray(networkCandidates) ? networkCandidates : [],
+  });
   return { room, result: result || { status: "not-found" } };
 }
 
@@ -917,10 +928,12 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
   const resolvedStream = siteResult && siteResult.status === "resolved" ? siteResult.stream : null;
   // A resolver-backed room is authoritative, just like ShowMo: only its
   // canonical stream is offered. When the site explicitly says the room is
-  // offline/private/unavailable, unrelated preview streams on the page are
-  // hidden instead of being offered as if they belonged to the room.
+  // offline/private, unrelated preview streams on the page are hidden instead
+  // of being offered as if they belonged to the room. Inconclusive resolver
+  // results (not-found/unavailable/error) keep streams captured from the tab
+  // as a fallback so a failed lookup never hides a playable stream.
   const suppressGenericCandidates = Boolean(siteResult && [
-    "offline", "private", "unavailable", "not-found",
+    "offline", "private",
   ].includes(siteResult.status));
   const authoritativeSite = Boolean(resolvedStream) || suppressGenericCandidates;
 
@@ -938,7 +951,7 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
       return null;
     }
 
-    const url = stripHash(parsed.href);
+    let url = stripHash(parsed.href);
     let kind = raw.kind;
     if (!["hls", "dash", "file", "auto"].includes(kind)) {
       kind = classifyByUrl(url);
@@ -951,6 +964,16 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
     }
     if (kind === "hls" && raw.from !== "site" && isNoisePlaylistUrl(url)) {
       return null;
+    }
+    if (kind === "hls") {
+      // StripChat's browser player requests low-latency variant playlists or
+      // masters without the standard pkey query. Rebuild the canonical
+      // standard master from its model id so it still plays after the tab
+      // closes (and so variant duplicates collapse into one entry).
+      const canonical = canonicalizeStripchatHlsUrl(url);
+      if (canonical) {
+        url = canonical;
+      }
     }
 
     let item = items.get(url);
@@ -1764,7 +1787,7 @@ async function refreshAll(showLoading) {
 
     // Supported live-cam sites get the same dedicated room resolvers ShowMo
     // uses, rather than treating every preview loop on the page as a stream.
-    state.siteResolution = await resolveSiteStream(state.tab, scan);
+    state.siteResolution = await resolveSiteStream(state.tab, scan, networkCandidates);
 
     const merged = mergeCandidates(state.tab, networkCandidates, scan, state.siteResolution);
     state.supported = await enrichHlsCandidates(merged.supported);
@@ -1772,17 +1795,19 @@ async function refreshAll(showLoading) {
     state.chunkCount = merged.chunkCount || 0;
     state.pageTitle = merged.pageTitle;
 
-    if (state.siteResolution &&
-        state.siteResolution.result &&
-        state.siteResolution.result.status === "error" &&
-        merged.supported.length > 0) {
+    const siteStatus = state.siteResolution && state.siteResolution.result
+      ? state.siteResolution.result.status
+      : "";
+    if (["error", "not-found", "unavailable"].includes(siteStatus) && merged.supported.length > 0) {
       const siteName = state.siteResolution.room && state.siteResolution.room.siteName
         ? state.siteResolution.room.siteName
         : "Site";
       const detail = state.siteResolution.result.detail || "Unknown error.";
       state.notice = {
         kind: "warning",
-        text: `${siteName} lookup failed: ${detail} Showing streams detected on this page instead.`,
+        text: siteStatus === "error"
+          ? `${siteName} lookup failed: ${detail} Showing streams detected on this page instead.`
+          : `${siteName} couldn't confirm this room's stream. Showing streams detected on this page instead.`,
       };
     }
 

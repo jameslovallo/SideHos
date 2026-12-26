@@ -105,6 +105,29 @@ function normalizePageUrl(url) {
   }
 }
 
+function samePageUrl(left, right) {
+  const a = normalizePageUrl(left);
+  const b = normalizePageUrl(right);
+  if (!a || !b) {
+    return false;
+  }
+  if (a === b) {
+    return true;
+  }
+  try {
+    const pa = new URL(a);
+    const pb = new URL(b);
+    const pathA = pa.pathname.replace(/\/+$/, "") || "/";
+    const pathB = pb.pathname.replace(/\/+$/, "") || "/";
+    return pa.protocol === pb.protocol &&
+      pa.host.toLowerCase() === pb.host.toLowerCase() &&
+      pathA === pathB &&
+      pa.search === pb.search;
+  } catch {
+    return false;
+  }
+}
+
 function stripHash(url) {
   if (!url) {
     return "";
@@ -381,6 +404,32 @@ function onBeforeRequest(details) {
   })();
 }
 
+async function onTabUpdated(tabId, changeInfo) {
+  if (!Number.isInteger(tabId) || !changeInfo || typeof changeInfo.url !== "string") {
+    return;
+  }
+  if (!/^https?:/i.test(changeInfo.url)) {
+    return;
+  }
+  await ensureLoaded();
+  const normalized = normalizePageUrl(changeInfo.url);
+  const state = tabStates.get(tabId);
+  if (!state) {
+    tabStates.set(tabId, { pageUrl: normalized, candidates: [] });
+    return;
+  }
+  if (!state.pageUrl) {
+    state.pageUrl = normalized;
+    persistTab(tabId);
+    return;
+  }
+  if (!samePageUrl(state.pageUrl, normalized)) {
+    // Single-page-app route change without a full navigation: drop the old
+    // page's candidates so only traffic captured for the new page survives.
+    clearTab(tabId, normalized);
+  }
+}
+
 function onBeforeSendHeaders(details) {
   if (details.tabId == null || details.tabId < 0) {
     return;
@@ -399,11 +448,13 @@ function onBeforeSendHeaders(details) {
     }
   }
 
+  const headers = extractRequestInfo(details.requestHeaders);
+
   pendingRequests.set(details.requestId, {
     tabId: details.tabId,
     url: details.url,
     method: "GET",
-    headers: extractRequestInfo(details.requestHeaders),
+    headers,
   });
 
   // Keep the event page alive until the response arrives, but avoid unbounded
@@ -602,10 +653,13 @@ async function getCandidatesForTab(tabId, currentPageUrl) {
 
   let state = tabStates.get(tabId);
   const normalizedCurrent = normalizePageUrl(currentPageUrl || "");
-  if (state && normalizedCurrent && state.pageUrl && normalizePageUrl(state.pageUrl) !== normalizedCurrent) {
-    // Single-page-app route change without a full navigation.
-    state = { pageUrl: normalizedCurrent, candidates: [] };
-    tabStates.set(tabId, state);
+  if (state && normalizedCurrent && state.pageUrl && !samePageUrl(state.pageUrl, normalizedCurrent)) {
+    // Fallback for a single-page-app route change if tabs.onUpdated has not
+    // already reset the tab (for example if the popup opened mid-navigation).
+    clearTab(tabId, normalizedCurrent);
+    state = tabStates.get(tabId);
+  } else if (state && normalizedCurrent && !state.pageUrl) {
+    state.pageUrl = normalizedCurrent;
     persistTab(tabId);
   }
 
@@ -663,6 +717,10 @@ browser.webRequest.onErrorOccurred.addListener(
   onRequestFinished,
   { urls: ["<all_urls>"], types: WATCHED_TYPES },
 );
+
+browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  void onTabUpdated(tabId, changeInfo);
+});
 
 browser.tabs.onRemoved.addListener((tabId) => {
   void (async () => {
