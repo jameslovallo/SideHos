@@ -15,6 +15,7 @@ public sealed record NormalizedVideoRequest
     public required IReadOnlyDictionary<string, string> ExtraHeaders { get; init; }
     public Uri? Poster { get; init; }
     public TimeSpan? Duration { get; init; }
+    public bool? IsLive { get; init; }
     public bool Autoplay { get; init; } = true;
 
     public string Host => Url.Host;

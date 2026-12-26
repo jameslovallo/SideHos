@@ -44,6 +44,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Assets\ShowMo-*.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="Assets\SideHos.ico" />
     <Resource Include="Assets\icon-64.png" />
     <Resource Include="Assets\icon-128.png" />

@@ -26,6 +26,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     private readonly string _proxyUrl;
     private readonly Dispatcher _dispatcher;
     private readonly MediaPlayer _player;
+    private readonly bool? _isLiveHint;
 
     private bool _viewReady;
     private bool _started;
@@ -62,6 +63,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         SourceUrl = request.Url.AbsoluteUri;
         PageUrl = request.PageUrl?.AbsoluteUri;
         IsHlsOrDash = request.Kind is StreamKind.Hls or StreamKind.Dash;
+        _isLiveHint = request.IsLive;
 
         if (request.Duration is { } duration)
         {
@@ -255,6 +257,16 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     public double ProgressMaximum => Math.Max(_durationSeconds, 1);
     public bool CanSeek => _durationSeconds > 0 && _started && !HasError && !_disposed;
 
+    /// <summary>
+    /// Live streams have no meaningful seek position. The extension marks live
+    /// HLS playlists explicitly; a manually added stream that never reports a
+    /// duration is also treated as live.
+    /// </summary>
+    public bool IsLive => _isLiveHint == true || (_isLiveHint is null && _started && _durationSeconds <= 0);
+
+    /// <summary>Shows the seek/progress row only for pre-recorded videos.</summary>
+    public bool ShowProgress => !IsLive && (_isLiveHint == false || _durationSeconds > 0);
+
     public int Volume
     {
         get => _volume;
@@ -398,6 +410,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         SetPositionFromPlayer(0);
         StatusText = "Starting…";
         OnPropertyChanged(nameof(CanSeek));
+        OnPropertyChanged(nameof(IsLive));
+        OnPropertyChanged(nameof(ShowProgress));
 
         // Tell the coordinator before LibVLC starts so it can pause the other
         // players first; otherwise two simultaneous autoplays can pause each
@@ -505,6 +519,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(DurationText));
         OnPropertyChanged(nameof(ProgressMaximum));
         OnPropertyChanged(nameof(CanSeek));
+        OnPropertyChanged(nameof(IsLive));
+        OnPropertyChanged(nameof(ShowProgress));
     }
 
     private void OnUi(Action action)

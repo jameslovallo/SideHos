@@ -9,11 +9,16 @@ namespace SideHos.App;
 public partial class App : Application
 {
     private const string SingleInstanceMutexName = @"Local\SideHos.SingleInstance";
+    private const string ActivateEventName = @"Local\SideHos.Activate";
 
     private Mutex? _instanceMutex;
+    private EventWaitHandle? _activateEvent;
+    private Thread? _activateThread;
     private bool _ownsMutex;
+    private bool _isExiting;
     private PlaybackService? _playbackService;
     private MainViewModel? _viewModel;
+    private MainWindow? _window;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -23,11 +28,26 @@ public partial class App : Application
         _ownsMutex = createdNew;
         if (!createdNew)
         {
-            MessageBox.Show(
-                "SideHos is already running. Use the existing panel or its Firefox extension.",
-                "SideHos",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            // ShowMo-style single instance: signal the running SideHos to
+            // restore from the tray and take focus instead of showing a dialog.
+            try
+            {
+                using var activate = EventWaitHandle.OpenExisting(ActivateEventName);
+                activate.Set();
+            }
+            catch
+            {
+                try
+                {
+                    using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+                    activate.Set();
+                }
+                catch
+                {
+                    // The other instance is still starting; it will show itself.
+                }
+            }
+
             Shutdown();
             return;
         }
@@ -41,8 +61,47 @@ public partial class App : Application
             _viewModel = new MainViewModel(new SettingsStore(), _playbackService, displays);
 
             var window = new MainWindow(_viewModel);
+            _window = window;
             MainWindow = window;
             window.Show();
+
+            _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+            _activateThread = new Thread(() =>
+            {
+                var waitHandle = _activateEvent;
+                if (waitHandle is null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    while (waitHandle.WaitOne())
+                    {
+                        if (_isExiting)
+                        {
+                            break;
+                        }
+
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (!_isExiting)
+                            {
+                                _window?.RestoreFromTray();
+                            }
+                        }));
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Shutting down.
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "SideHos activation",
+            };
+            _activateThread.Start();
         }
         catch (Exception ex)
         {
@@ -68,6 +127,19 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _isExiting = true;
+        try
+        {
+            _activateEvent?.Set();
+            _activateEvent?.Dispose();
+        }
+        catch
+        {
+            // Best effort while exiting.
+        }
+
+        _activateEvent = null;
+
         try
         {
             _viewModel?.Dispose();

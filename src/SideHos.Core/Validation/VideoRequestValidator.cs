@@ -132,6 +132,7 @@ public static partial class VideoRequestValidator
             ExtraHeaders = extras,
             Poster = poster,
             Duration = duration,
+            IsLive = dto.IsLive,
             Autoplay = dto.Autoplay,
         };
 

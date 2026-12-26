@@ -39,13 +39,14 @@
                 BorderBrush="{StaticResource CardBorderBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="12,0,7,0"
-                ToolTip="SideHos reserves this side of your desktop. The panel stays put until you close it.">
+                ToolTip="SideHos reserves this side of your desktop. Close or minimize it to keep recording in the tray.">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -79,14 +80,19 @@
 
                 <Button Grid.Column="4"
                         Style="{StaticResource IconButtonStyle}"
+                        Content="&#xE7C8;"
+                        Command="{Binding OpenFavoritesCommand}"
+                        ToolTip="Favorites and automatic recording" />
+                <Button Grid.Column="5"
+                        Style="{StaticResource IconButtonStyle}"
                         Content="&#xE713;"
                         Command="{Binding OpenSettingsCommand}"
                         ToolTip="Panel settings" />
-                <Button Grid.Column="5"
+                <Button Grid.Column="6"
                         Style="{StaticResource WindowCloseButtonStyle}"
                         Content="&#xE8BB;"
                         Click="CloseButton_Click"
-                        ToolTip="Close SideHos and release the reserved desktop space"
+                        ToolTip="Hide SideHos to the tray (favorites keep recording)"
                         Margin="4,0,0,0" />
             </Grid>
         </Border>
@@ -476,7 +482,7 @@
                                            LineHeight="17"
                                            Margin="0,4,0,0" />
                                 <Border Height="1" Background="{StaticResource CardBorderBrush}" Margin="0,10,0,10" />
-                                <TextBlock Text="Closing SideHos releases the reserved desktop space. DRM-protected streams such as Netflix or Disney+ cannot be taken over by a local player."
+                                <TextBlock Text="Closing or minimizing SideHos hides it in the notification area and releases the reserved desktop space while favorites keep recording. Choose Close app from the tray menu to quit. DRM-protected streams such as Netflix or Disney+ cannot be taken over by a local player."
                                            FontSize="11.5"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            TextWrapping="Wrap"
@@ -508,6 +514,342 @@
                                 Padding="22,0"
                                 HorizontalAlignment="Right"
                                 Command="{Binding CloseSettingsCommand}" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Favorites and automatic recording sheet -->
+        <Border x:Name="FavoritesPanel"
+                Grid.Row="1"
+                Grid.RowSpan="2"
+                Background="{StaticResource BgBrush}"
+                Panel.ZIndex="11"
+                Visibility="{Binding IsFavoritesOpen, Converter={StaticResource BoolToVis}}"
+                IsVisibleChanged="FavoritesPanel_IsVisibleChanged"
+                KeyboardNavigation.TabNavigation="Cycle"
+                Focusable="True"
+                FocusVisualStyle="{x:Null}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0"
+                        BorderBrush="{StaticResource CardBorderBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="16,14,10,12">
+                    <Grid>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Favorites &amp; recording"
+                                       FontFamily="{StaticResource DisplayFont}"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="SideHos checks favorites on a timer and records enabled rooms when online. Keep it in the tray to record in the background."
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       LineHeight="16"
+                                       Margin="0,4,14,0" />
+                        </StackPanel>
+                        <Button HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource IconButtonStyle}"
+                                Content="&#xE711;"
+                                Command="{Binding CloseFavoritesCommand}"
+                                ToolTip="Close favorites" />
+                    </Grid>
+                </Border>
+
+                <ScrollViewer Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Focusable="False">
+                    <StackPanel Margin="16,14,10,18">
+                        <TextBlock Text="ADD A ROOM" Style="{StaticResource SectionLabelStyle}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="FavoriteUrlTextBox"
+                                     Grid.Column="0"
+                                     Style="{StaticResource SideHosTextBoxStyle}"
+                                     Text="{Binding NewFavoriteUrl, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Room URL from a supported site">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding AddFavoriteCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                            <Button Grid.Column="1"
+                                    Content="Add"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    MinHeight="38"
+                                    Padding="14,0"
+                                    Margin="6,0,0,0"
+                                    Command="{Binding AddFavoriteCommand}" />
+                        </Grid>
+                        <TextBlock Text="Paste a Chaturbate, Stripchat, Cam4, CamSoda, BongaCams, Flirt4Free, MyFreeCams, Streamate, XloveCam, Dreamcam or FC2Live room URL."
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   LineHeight="16"
+                                   Margin="2,7,0,0" />
+                        <TextBlock Text="{Binding FavoriteError}"
+                                   Visibility="{Binding HasFavoriteError, Converter={StaticResource BoolToVis}}"
+                                   Foreground="{StaticResource DangerBrush}"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Margin="2,6,0,0" />
+
+                        <Border Style="{StaticResource SettingsCardStyle}"
+                                Margin="0,12,0,0"
+                                Visibility="{Binding IsFfmpegMissing, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="FFmpeg is needed to turn recordings into MP4 files."
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Text="Install it with WinGet, or place ffmpeg.exe on PATH, then restart SideHos if recording still asks for it."
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           LineHeight="17"
+                                           Margin="0,4,0,8" />
+                                <Button Content="Install with WinGet"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        MinHeight="32"
+                                        Padding="12,0"
+                                        FontSize="12"
+                                        HorizontalAlignment="Left"
+                                        Command="{Binding InstallFfmpegCommand}" />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="CHECK &amp; SAVE" Style="{StaticResource SectionLabelStyle}" Margin="2,18,0,7" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock Text="Check favorites"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Rooms are checked on this schedule while SideHos runs."
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <ComboBox Grid.Column="1"
+                                              Width="116"
+                                              VerticalAlignment="Center"
+                                              Style="{StaticResource SideHosComboBoxStyle}"
+                                              SelectedIndex="{Binding PollIntervalIndex, Mode=TwoWay}"
+                                              ToolTip="Favorite check interval">
+                                        <ComboBoxItem Content="30 seconds" />
+                                        <ComboBoxItem Content="1 minute" />
+                                        <ComboBoxItem Content="2 minutes" />
+                                        <ComboBoxItem Content="5 minutes" />
+                                    </ComboBox>
+                                </Grid>
+                                <Border Height="1" Background="{StaticResource CardBorderBrush}" Margin="0,11,0,11" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                        <TextBlock Text="Save recordings to"
+                                                   FontSize="12.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="{Binding OutputPath}"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource AccentBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding OutputPath}"
+                                                   Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            Content="Change"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="30"
+                                            Padding="11,0"
+                                            FontSize="11.5"
+                                            VerticalAlignment="Center"
+                                            Command="{Binding PickOutputFolderCommand}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Grid Margin="2,18,2,7">
+                            <TextBlock Text="FAVORITE ROOMS" Style="{StaticResource SectionLabelStyle}" Margin="0" VerticalAlignment="Center" />
+                            <Button Content="Check now"
+                                    Style="{StaticResource TextButtonStyle}"
+                                    Padding="8,4"
+                                    FontSize="11.5"
+                                    HorizontalAlignment="Right"
+                                    Command="{Binding CheckFavoritesCommand}" />
+                        </Grid>
+
+                        <TextBlock Text="No favorite rooms yet. Add a room URL above to track it here."
+                                   Visibility="{Binding HasNoFavorites, Converter={StaticResource BoolToVis}}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   LineHeight="18"
+                                   Margin="2,2,0,0" />
+
+                        <ItemsControl ItemsSource="{Binding Favorites}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:FavoriteRoomViewModel}">
+                                    <Border Style="{StaticResource SettingsCardStyle}" Padding="10" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0"
+                                                        Width="46"
+                                                        Height="46"
+                                                        CornerRadius="8"
+                                                        Background="{StaticResource VideoBackgroundBrush}"
+                                                        ClipToBounds="True">
+                                                    <Image Source="{Binding ThumbnailUrl}"
+                                                           Stretch="UniformToFill"
+                                                           RenderOptions.BitmapScalingMode="HighQuality" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Ellipse Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,6,0">
+                                                            <Ellipse.Style>
+                                                                <Style TargetType="Ellipse">
+                                                                    <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Online}" Value="True">
+                                                                            <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Ellipse.Style>
+                                                        </Ellipse>
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   FontSize="13"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   MaxWidth="150"
+                                                                   VerticalAlignment="Center"
+                                                                   ToolTip="{Binding Url}" />
+                                                        <Border Background="{StaticResource AccentSoftBrush}"
+                                                                CornerRadius="4"
+                                                                Padding="5,1"
+                                                                Margin="6,0,0,0"
+                                                                VerticalAlignment="Center"
+                                                                Visibility="{Binding Online, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="LIVE"
+                                                                       FontSize="8.5"
+                                                                       FontWeight="Bold"
+                                                                       Foreground="{StaticResource AccentBrush}" />
+                                                        </Border>
+                                                        <Border Background="{StaticResource DangerBrush}"
+                                                                CornerRadius="4"
+                                                                Padding="5,1"
+                                                                Margin="4,0,0,0"
+                                                                VerticalAlignment="Center"
+                                                                Visibility="{Binding Recording, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="REC"
+                                                                       FontSize="8.5"
+                                                                       FontWeight="Bold"
+                                                                       Foreground="{StaticResource WhiteBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis">
+                                                        <Run Text="{Binding SiteName}" />
+                                                        <Run Text=" · " />
+                                                        <Run Text="{Binding StatusSummary}" />
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding StatusText}"
+                                                               FontSize="11"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding StatusText}"
+                                                               Margin="0,2,0,0" />
+                                                </StackPanel>
+                                                <ToggleButton Grid.Column="2"
+                                                              Style="{StaticResource ToggleSwitchStyle}"
+                                                              IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                              VerticalAlignment="Top"
+                                                              ToolTip="Record this room automatically when online" />
+                                            </Grid>
+                                            <Grid Margin="0,9,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="Quality"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <ComboBox Grid.Column="1"
+                                                          Width="82"
+                                                          Margin="6,0,0,0"
+                                                          Style="{StaticResource SideHosComboBoxStyle}"
+                                                          ItemsSource="{Binding QualityChoices}"
+                                                          SelectedIndex="{Binding QualityIndex, Mode=TwoWay}"
+                                                          ToolTip="Auto records the highest resolution" />
+                                                <Button Grid.Column="3"
+                                                        Style="{StaticResource CardIconButtonStyle}"
+                                                        Content="&#xE74D;"
+                                                        Command="{Binding RemoveCommand}"
+                                                        ToolTip="Remove favorite" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="{Binding FavoriteStatus}"
+                                   Visibility="{Binding HasFavoriteStatus, Converter={StaticResource BoolToVis}}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Margin="2,4,2,0" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Border Grid.Row="2"
+                        BorderBrush="{StaticResource CardBorderBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="12,10,14,12">
+                    <Grid>
+                        <TextBlock Text="Close or minimize the panel to keep recording in the tray."
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="11.5"
+                                   VerticalAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="2,0,12,0" />
+                        <Button Content="Done"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                MinHeight="34"
+                                Padding="22,0"
+                                HorizontalAlignment="Right"
+                                Command="{Binding CloseFavoritesCommand}" />
                     </Grid>
                 </Border>
             </Grid>

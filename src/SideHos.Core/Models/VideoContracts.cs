@@ -18,6 +18,7 @@ public sealed record VideoRequestDto
     public string? Authorization { get; init; }
     public string? Poster { get; init; }
     public double? DurationSeconds { get; init; }
+    public bool? IsLive { get; init; }
     public bool Autoplay { get; init; } = true;
     public Dictionary<string, string>? Headers { get; init; }
 }

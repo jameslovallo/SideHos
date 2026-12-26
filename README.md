@@ -2,7 +2,7 @@
 
 A Windows side panel that permanently reserves a strip on the right edge of a display for stacked video playback, plus a companion Firefox extension that hands videos from the current page over to the panel so the browser tab can be closed.
 
-SideHos registers a real Windows **AppBar** with the shell. Maximized windows shrink to fit the remaining work area instead of overlapping the panel, and closing SideHos releases the reserved space. The panel itself cannot be moved, resized, or minimized; it can only be closed.
+SideHos registers a real Windows **AppBar** with the shell. Maximized windows shrink to fit the remaining work area instead of overlapping the panel. Like ShowMo, closing or minimizing SideHos hides it in the notification area, releases the reserved space, and keeps favorites checking and recording in the background. Double-clicking the tray icon or launching SideHos again restores and focuses the panel; choose **Close app** from the tray menu to quit. The panel itself cannot be moved or resized.
 
 ```
 +----------------------------------------------+---------------+
@@ -21,13 +21,17 @@ SideHos registers a real Windows **AppBar** with the shell. Maximized windows sh
 - **Locked panel** – moving, resizing, minimizing, or hiding the window is blocked or immediately reverted.
 - **Stacked playback** – multiple videos in one scrolling stack, each with its own play/pause, seek, volume, mute, retry, and close controls.
 - **Independent streaming** – SideHos fetches media itself through a local proxy, so the source tab can be closed. HLS master/variant playlists, HLS media playlists, and DASH manifests are rewritten so every child request continues through the proxy.
-- **Playlist-first livestream discovery** — for live streams the extension finds `.m3u8` playlists in page source/JSON and network traffic, verifies them with ShowMo-style `#EXTM3U` probes, parses master/media playlists, hides the variant playlists and segment files behind the chosen playlist, and marks live streams with a **LIVE** badge.
+- **One stream per resolution** — for adaptive HLS the extension parses every `#EXT-X-STREAM-INF` variant, keeps the highest-bitrate variant for each resolution, and lists each resolution as its own playable stream with its dimensions and resolution in the title. Resolvers that expose per-quality playlists directly (Streamate encodings, Flirt4Free `hls` entries, FC2Live playlists) also return every resolution. Single-variant and media playlists stay one stream.
+- **Playlist-first livestream discovery** — for live streams the extension finds `.m3u8` playlists in page source/JSON and network traffic, verifies them with ShowMo-style `#EXTM3U` probes, parses master/media playlists, expands master variants into per-resolution streams, hides segment files behind those streams, and marks live streams with a **LIVE** badge.
 - **ShowMo-style site resolvers** — on room pages for Chaturbate, Stripchat, Cam4, CamSoda, BongaCams, Dreamcam, Flirt4Free, MyFreeCams, Streamate, XloveCam, and FC2Live, the extension runs dedicated room resolvers ported from ShowMo to find the room's canonical HLS stream instead of offering page previews and cached playlist templates. A resolved room offers only that stream; an offline or private room shows a clear status message and hides unrelated preview candidates. If the resolver errors or cannot confirm the room (`not-found`/`unavailable`), the popup warns and falls back to streams detected on the page/network instead of hiding them. Stripchat's resolver also ignores stale SPA state from a previous room, can derive the model id from observed StripChat HLS traffic when the room page is blocked, queries each listing category once (limit 50, since the endpoint rejects 100 and ignores offsets), and canonicalises low-latency/variant CDN playlist URLs to the standard master. Health-check playlists such as `edge-hls.<host>/ping.m3u8` are filtered out instead of being offered as streams.
 - **Stripchat MOUFLON segment takeover** — Stripchat media playlists carry non-standard `#EXT-X-MOUFLON` tags and encrypted segment URIs. The local proxy drops those tags, decrypts each `URI:`/`FILE:` token using the playlist's `PSCH` key (ported from ShowMo), and rewrites the real segment URLs through the proxy so LibVLC can play them without the browser.
 - **Whole streams only** — HLS/DASH playlists and complete direct video files are what get listed and sent to SideHos. Segment/chunk traffic (`.ts`, `.m4s`, `seg-123.mp4`, `init.mp4`, small XHR/fetch media responses, and so on) is never presented as a video, even when no playlist was captured. If a page only exposes fragments, the popup says so instead of offering chunks.
 - **Header and cookie takeover** – cookies, `Referer`, `Origin`, `User-Agent`, `Authorization`, and captured `X-*` headers from Firefox are replayed upstream. Sensitive headers are only sent to the original host, its subdomains, or its parent domain — never to an unrelated redirect host.
 - **Honest limits** – DRM-protected streams (Widevine, PlayReady, FairPlay) and browser-only `blob:`/MediaSource streams are detected and explained instead of silently failing.
-- **Single instance** – launches a second copy only to tell you that SideHos is already running.
+- **Favorite rooms and automatic recording (ported from ShowMo)** – open the favorites sheet from the title-bar button and paste a public room URL for Chaturbate, Stripchat, Cam4, CamSoda, BongaCams, Flirt4Free, MyFreeCams, Streamate, XloveCam, Dreamcam, or FC2Live. SideHos checks favorites on a configurable interval (30 seconds, 1, 2, or 5 minutes), shows online/LIVE, quality, and REC status, and automatically records enabled rooms while they are online. Changing quality stops the active recording so the next check starts at the new height; removing a room or turning it off stops its recording. Output defaults to `%USERPROFILE%\Videos\SideHos\<site>\<room>\`.
+- **ShowMo-style background running, focus, and tray icons** – SideHos starts in the tray, keeps polling and recording while hidden, releases the appbar strip when minimized or closed to the tray, and restores/focuses the panel when the tray icon is clicked or another launch signals the running instance (instead of showing a message box). Idle uses ShowMo's theme-aware tray dot; active recordings swap the tray, taskbar, and window icon to ShowMo's `Recording-1` … `Recording-9` / `Recording-9plus` icons.
+- **FFmpeg remux** – recordings download HLS segments locally and remux to MP4 with `ffmpeg` (`SIDEHOS_FFMPEG`/`SHOWMO_FFMPEG` or `PATH`). If FFmpeg is missing, the favorites sheet offers **Install with WinGet** (`Gyan.FFmpeg`).
+- **Single instance** – launching a second copy while SideHos is in the tray restores and focuses the running panel.
 - **Pause on play** – optional behavior (on by default) that pauses the other videos when one starts. Turn it off to play several videos at once.
 - **Manual URLs** – paste a direct video, HLS (`.m3u8`), or DASH (`.mpd`) URL directly in the panel.
 
@@ -36,6 +40,7 @@ SideHos registers a real Windows **AppBar** with the shell. Maximized windows sh
 - Windows 10/11 x64
 - [.NET 11 SDK](https://dotnet.microsoft.com/) with the Windows Desktop workload (`net11.0-windows`)
 - Firefox 142 or newer for the extension
+- Optional: FFmpeg on `PATH` for automatic recording (the app can install it with WinGet, or set `SIDEHOS_FFMPEG` / `SHOWMO_FFMPEG` to `ffmpeg.exe`)
 - Optional: Node.js / `npx` for extension linting and packaging
 
 ## Repository layout
@@ -51,6 +56,8 @@ tests/
   extension/                     Node test for extension playlist parsing, probing, pruning and whole-stream filtering
 scripts/
   generate-icons.ps1             Regenerates app and extension icons from code
+.vscode/
+  tasks.json                     VS Code tasks to build the Windows app and the extension
 ```
 
 ## Build and run
@@ -89,6 +96,16 @@ npx --yes web-ext lint --source-dir extension
 npx --yes web-ext build --source-dir extension --artifacts-dir dist
 ```
 
+## VS Code build tasks
+
+`.vscode/tasks.json` covers both builds. Open **Terminal → Run Task…** and pick:
+
+- **Build: Windows app (Debug)** – builds `SideHos.slnx` (the default build task, also on `Ctrl+Shift+B`).
+- **Build: Windows app (Release publish)** – publishes a framework-dependent win-x64 app to `publish/SideHos`.
+- **Build: Windows app (Release self-contained)** – publishes a self-contained win-x64 app to `publish/SideHos-selfcontained`.
+- **Build: Extension** – packages `extension/` into a Firefox add-on zip in `dist/` with `web-ext` (needs Node.js / `npx`).
+- **Build: All** – runs the Debug app build and the extension build together.
+
 ## Using SideHos
 
 1. Start the SideHos desktop app. The panel appears on the right edge of the selected display and the title bar shows **Bridge ready** once the local bridge is listening.
@@ -104,7 +121,12 @@ npx --yes web-ext build --source-dir extension --artifacts-dir dist
    - **Display** – choose which monitor the panel occupies.
    - **Pause other videos** – when on, starting one video pauses the rest of the stack.
    - **Restore defaults** – primary display, 420 DIP width, pause others on.
-6. Closing SideHos (the `X` in the title bar) removes the appbar and restores the full work area.
+6. Open the favorites button (camera icon in the title bar) to track rooms and record automatically:
+   - Paste a room URL and press **Add**. SideHos checks it immediately, then on the selected schedule, and fetches the room thumbnail when available.
+   - Each favorite row has an on/off switch (auto-record when online), a quality picker (**Auto** = highest available, or 1080p/720p/480p), a **LIVE** badge when online, a **REC** badge while recording, and a remove button.
+   - Choose the check interval and **Save recordings to** folder. If FFmpeg is missing, use **Install with WinGet**.
+   - **Check now** runs a check immediately. Recording stops when a room goes offline or when you turn it off, change quality, or remove it.
+7. Closing (`X`) or minimizing SideHos hides it to the notification area, releases the reserved desktop strip, and keeps favorites running. Click the tray icon to restore and focus the panel. Right-click the tray icon and choose **Close app** to quit.
 
 You can also add a stream by hand with **Add video** or the empty-state **Add a stream URL** button. Direct files, `.m3u8`, and `.mpd` URLs are recognized by their URL extension; extension-less URLs fall back to the declared kind (or `auto` for manual entries, which LibVLC probes). Press `Enter` to add or `Esc` to close the sheet.
 
@@ -126,23 +148,42 @@ Settings are stored as JSON at `%APPDATA%\SideHos\settings.json`:
 
 If a saved display disappears, SideHos falls back to the primary display.
 
+Favorites and recording settings are stored at `%APPDATA%\SideHos\favorites.json`:
+
+```json
+{
+  "pollIntervalSeconds": 120,
+  "outputPath": "C:\\Users\\you\\Videos\\SideHos",
+  "rooms": [
+    { "url": "https://chaturbate.com/example/", "quality": 720, "enabled": true }
+  ]
+}
+```
+
+`quality` is `0` for Auto, or `1080`, `720`, `480`. Pull interval choices are 30, 60, 120, or 300 seconds.
+
 ## Architecture
 
 ### Desktop app (`src/SideHos.App`)
 
-- **WPF + WinForms interop** – WPF provides the dark panel UI. Each video surface is a `LibVLCSharp.WinForms.VideoView` hosted in a `WindowsFormsHost`. Because native child HWNDs render above WPF, the video stack is collapsed while the settings or add-URL sheet is open.
+- **WPF + WinForms interop** – WPF provides the dark panel UI. Each video surface is a `LibVLCSharp.WinForms.VideoView` hosted in a `WindowsFormsHost`. Because native child HWNDs render above WPF, the video stack is collapsed while the settings, favorites, or add-URL sheet is open.
 - **`AppBarService`** – registers an `ABE_RIGHT` appbar via `SHAppBarMessage(ABM_NEW / ABM_QUERYPOS / ABM_SETPOS / ABM_REMOVE)` and re-queries when the shell sends `ABN_POSCHANGED`.
-- **`MainWindow`** – owns the appbar, keeps the window pinned to the reserved rectangle (intercepts `WM_WINDOWPOSCHANGING` and move/size/minimize/maximize `WM_SYSCOMMAND`s, and restores the window if the shell minimizes or hides it via `ShowWindow`/Show desktop), and reacts to DPI and display changes.
+- **`MainWindow`** – owns the appbar, keeps the window pinned to the reserved rectangle (intercepts `WM_WINDOWPOSCHANGING` and move/size/maximize `WM_SYSCOMMAND`s), and reacts to DPI and display changes. Closing or minimizing hides to the tray and releases the appbar; `RestoreFromTray` re-reserves the strip, shows the window, calls `Activate` + `SetForegroundWindow`, and refreshes the theme-aware tray icon on `WM_SETTINGCHANGE`/`WM_THEMECHANGED`. Window/taskbar icon switches between `ShowMo-Idle.ico`, `ShowMo-Recording-N.ico`, and `ShowMo-Recording-9plus.ico` from the active recording count.
+- **`TrayIconService`** – WinForms `NotifyIcon` with **Open SideHos** and **Close app** menu items, left-click restore, ShowMo's theme-aware `ShowMo-Tray-Light.ico` / `ShowMo-Tray-Dark.ico` idle icon, and recording-count icons while recordings are active.
+- **`App`** – single-instance mutex plus ShowMo-style `Local\SideHos.Activate` event; a second launch signals the running app to restore from the tray and focus instead of showing a dialog.
 - **`DisplayService`** – enumerates monitors and computes scale with `GetScaleFactorForMonitor` (falling back to `GetDpiForMonitor`, then 1.0) so width stays consistent in DIPs at any display scaling.
 - **`PlaybackService`** – one shared `LibVLC` instance.
 - **`VideoItemViewModel`** – one `MediaPlayer` per card. LibVLC plays a local proxy URL; all player events are marshalled to the WPF dispatcher. Closing a card stops and disposes the player and revokes its proxy session.
-- **`MainViewModel`** – queue, settings persistence, add-URL flow, and playback coordination (pause-others and pause-all).
+- **`MainViewModel` / `FavoriteRoomViewModel`** – queue, settings persistence, add-URL flow, playback coordination (pause-others and pause-all), and favorites tracking: add/remove rooms, poll timer, online checks, auto-record start/stop on online/offline/enabled/quality changes, thumbnails, output folder picker, FFmpeg detection and WinGet install, and `ActiveRecordings` for the tray/taskbar icon.
 - **`LocalApiServer`** – embedded Kestrel bound only to `127.0.0.1` on ports `47831–47835` (first free port wins).
 
 ### Core (`src/SideHos.Core`)
 
 - **`VideoRequestValidator`** – validates and normalizes incoming requests, rejects non-HTTP(S) and browser-only schemes, resolves stream kind, sanitizes titles/headers.
 - **`SettingsStore` / `AppSettings`** – JSON persistence and width clamping.
+- **`FavoritesSettingsStore` / `FavoritesSettings`** – JSON persistence for `favorites.json` (poll interval, output folder, favorite rooms with quality and enabled flag), with normalization and deduplication.
+- **`SiteResolver` / `MediaPlaylistParser`** – C# ports of ShowMo's URL parser, 11 site resolvers, master-playlist variant parser/selector, media-playlist parser (including Stripchat MOUFLON `URI:`/`FILE:` decoding and `EXT-X-MAP`), room checks, and thumbnail lookup.
+- **`RecordingEngine`** – ShowMo-style HLS recorder: polls the selected variant's media playlist, downloads new segments and init files, writes a local manifest, decrypts MOUFLON URIs, then joins fragmented MP4 or lets FFmpeg's HLS demuxer remux segments to a faststart MP4. Supports per-room stop, stop-all, FFmpeg lookup via environment/PATH, and partial-recording fallback messages.
 - **`StreamSessionRegistry` / `StreamSession`** – per-video random token and captured headers.
 - **`ProxyUrlBuilder`** – builds and parses `http://127.0.0.1:{port}/proxy/{token}/{absolute original URL}`.
 - **`StreamProxy`** – fetches upstream with `HttpClient` (`AllowAutoRedirect = false` so headers can be re-scoped on every hop, manual redirect handling, cookies disabled, Range passthrough, HEAD support, decompression).
@@ -155,7 +196,7 @@ If a saved display disappears, SideHos falls back to the primary display.
 - **`background.js`** (Manifest V3 event page) – lists `webRequest` observers for `main_frame`, `media`, `xmlhttprequest`, `object`, and `other`. It collects candidate HLS/DASH/video URLs, response content types/sizes, request type (`media` vs XHR/fetch), HTTP status, and request headers per tab; stores them in `storage.session` so they survive event page suspension; resets a tab's candidates when its page URL changes through client-side (SPA) navigation (`tabs.onUpdated`) so the new room's captured traffic survives without leaking the old room's traffic; ignores segment-like filenames (`seg-123.mp4`, `init-stream0.mp4`, `chunk_00001.mp4`, `.ts`/`.m4s`, MPEG-TS content types, and so on); and prunes HLS variants under a captured parent directory as a fallback for unparsed playlists.
 - **`site-resolvers.js`** — loads before the popup script and ports ShowMo's `SiteClient.cpp` room URL parsing, room-name extraction, JSON marker extraction, and all dedicated site resolvers (Chaturbate, Stripchat, Cam4, CamSoda, BongaCams, Dreamcam, Flirt4Free, MyFreeCams, Streamate, XloveCam, FC2Live), including Stripchat's `__PRELOADED_STATE__` parsing, stale-room-state rejection, listing-API fallback across `girls`/`couples`/`trans`/`men`, observed-HLS model-id recovery when the room page is blocked, offline/private statuses, canonical master URL construction, and StripChat CDN URL canonicalisation. Returns a single resolved stream or a status (`offline`, `private`, `unavailable`, `not-found`, `error`) with detail for the popup.
 - **`content.js`** — injected on demand by the popup; reports `<video>` sources, titles, posters, duration, dimensions, DRM (`mediaKeys`) and MediaSource (`blob:`) usage, media-looking Resource Timing entries (with `initiatorType` and transfer size so direct media loads can be told apart from fetch/XHR fragments), `.m3u8` URLs embedded in page HTML/JSON (with ShowMo-style `\/`, `\u002F`, `\u0026`, `&amp;` unescaping, ignoring `{placeholder}` URL templates and `ping`/health-check playlists), and Stripchat `__PRELOADED_STATE__` room state (model id, username, live/public status, HLS host, poster) when its username matches the current URL (so client-side navigation does not report the previous room).
-- **`popup.js` / `popup.html` / `popup.css`** — probes the five bridge ports, runs the site resolver when the active tab is a supported room page (passing captured network candidates as a fallback source), merges resolver/network/DOM/resource/page-source candidates, canonicalises StripChat CDN playlist URLs (low-latency masters/variants) to the standard master, and filters out chunks first: a direct file is kept when it has whole-file evidence (DOM `<video>`/`<source>`, a `media`/`object`/`main_frame` network load, a Resource Timing `video`/`audio` entry, or a non-script 206 range response); otherwise segment extensions, segment-like/numeric filenames, segment content types, and small or unknown-size XHR/fetch media responses are hidden and counted. It then resolves HLS playlists: it fetches each candidate playlist with cookies, verifies `#EXTM3U`, parses master playlists (`#EXT-X-STREAM-INF`, `#EXT-X-MEDIA`, `#EXT-X-I-FRAME-STREAM-INF`) and media playlists (`#EXTINF`, `#EXT-X-MAP`, live without `#EXT-X-ENDLIST`), probes one variant when a master has no captured variant to learn live/segment details, hides exact variant playlists and parsed or segment-like segment files, and keeps the master (or media) playlist. Page-source URLs only appear when the probe succeeds. It then enriches each item with cookies from the `cookies` API (falling back to the captured `Cookie` header), filters replayed headers to an allow-list, and posts in batches of 20. Only the surviving whole streams are ever rendered or posted. The popup marks items already in the queue as **In SideHos**, disables **Add all** when nothing is eligible, and reports per-item rejection errors inline.
+- **`popup.js` / `popup.html` / `popup.css`** — probes the five bridge ports, runs the site resolver when the active tab is a supported room page (passing captured network candidates as a fallback source), merges resolver/network/DOM/resource/page-source candidates, canonicalises StripChat CDN playlist URLs (low-latency masters/variants) to the standard master, and filters out chunks first: a direct file is kept when it has whole-file evidence (DOM `<video>`/`<source>`, a `media`/`object`/`main_frame` network load, a Resource Timing `video`/`audio` entry, or a non-script 206 range response); otherwise segment extensions, segment-like/numeric filenames, segment content types, and small or unknown-size XHR/fetch media responses are hidden and counted. It then resolves HLS playlists: it fetches each candidate playlist with cookies, verifies `#EXTM3U`, parses master playlists (`#EXT-X-STREAM-INF` resolution/bandwidth attributes, `#EXT-X-MEDIA`, `#EXT-X-I-FRAME-STREAM-INF`) and media playlists (`#EXTINF`, `#EXT-X-MAP`, live without `#EXT-X-ENDLIST`), probes each master variant to confirm live/segment details, replaces the master with one playable variant item per distinct resolution (highest bitrate wins when a resolution repeats; resolved items higher first), hides captured variant duplicates and parsed or segment-like segment files, and keeps unexpanded media playlists as single streams. Page-source URLs only appear when the probe succeeds. It then enriches each item with cookies from the `cookies` API (falling back to the captured `Cookie` header), filters replayed headers to an allow-list, and posts in batches of 20. Only the surviving whole streams are ever rendered or posted. The popup marks items already in the queue as **In SideHos**, disables **Add all** when nothing is eligible, and reports per-item rejection errors inline.
 
 ### Local API
 
@@ -203,6 +244,7 @@ Request body:
       "authorization": null,
       "poster": "https://cdn.example.com/poster.jpg",
       "durationSeconds": 3600,
+      "isLive": false,
       "autoplay": true,
       "headers": { "X-Playback-Token": "xyz" }
     }
@@ -211,6 +253,7 @@ Request body:
 ```
 
 - `kind` is one of `auto`, `file`, `hls`, `dash`. `title`, `kind`, and most header fields are optional; `url` is required.
+- `isLive` is an optional hint. Live streams hide the progress bar in the panel; pre-recorded videos keep it.
 - Limits (see `VideoRequestValidator`): at most 20 videos per request, URL length 16384, at most 24 extra headers (the popup sends at most 16), header values up to 8192 characters (cookies up to 16384), title length 180.
 - Non-HTTP(S) URLs (`blob:`, `data:`, `javascript:`, `file:`, …) are rejected with a clear error.
 
@@ -243,11 +286,12 @@ Consumed by LibVLC, not by the extension. Any request carrying an `Origin` heade
 - **Sign-in and cookies** are a snapshot taken when the video is added. Cookies are read for the media URL's host and stored in the local app's memory only (the queue is not persisted across app restarts). If a site rotates tokens per segment or binds sessions to browser fingerprints beyond headers/cookies, playback may fail or expire.
 - **HLS playlist probing needs a readable playlist.** For a master playlist the extension fetches one variant (the captured one if available) to learn whether the stream is live and which segment paths belong to it. If a site blocks extension fetches with anti-bot checks or a required Referer, network-captured playlists are still listed by URL, but variant/segment pruning falls back to filename and directory heuristics; refresh after playback starts if the expected stream is missing.
 - **Chunk-only captures are not offered as videos.** If the popup opens after a live stream is already playing and no playlist or whole-file request was captured, only fragments may be visible; the popup shows **Only stream fragments found** instead of listing them. Refresh after the page loads its playlist. Conversely, a short or unknown-size whole MP4 pulled through `fetch`/XHR (rather than `<video src>` or a media-element load) is treated as a probable fragment and hidden; large script-fetched files are kept.
-- **Master playlists are kept whole.** For adaptive HLS the extension sends the master playlist to SideHos, and LibVLC selects the variant through the proxy. If a site only exposes a single variant or a media playlist, that playlist is sent instead.
+- **Master playlists are expanded per resolution.** For adaptive HLS the extension sends one variant playlist per available resolution to SideHos, so each resolution is a separate card in the panel and in the popup. If a site only exposes a single variant or a media playlist, that playlist is sent as the one stream.
 - **Custom headers** are limited to `X-*` headers captured by the extension, in addition to the dedicated cookies/referer/origin/user-agent/authorization fields.
-- **One panel per user session** – a mutex prevents a second instance, so a second launch shows an informational message and exits.
+- **One panel per user session** – a mutex prevents a second instance; a second launch signals the running panel to restore from the tray and focus, then exits.
+- **Automatic recording depends on FFmpeg and site APIs.** Files are written only when `ffmpeg` is available (WinGet install, `PATH`, or `SIDEHOS_FFMPEG`/`SHOWMO_FFMPEG`). Encrypted HLS streams are not recorded. If remuxing fails, the downloaded HLS segments remain in the room folder with the error shown in the room status. Changing quality stops an active recording, and the next check starts a new file at the selected height (Auto records the highest resolution).
 - **Windows only** (AppBar API, WPF, LibVLC WinForms host) and **Firefox only** (Manifest V3 with `moz-extension://` CORS allow-list).
-- **Panel lifetime** – videos are kept in memory only; closing SideHos clears the queue and revokes all stream sessions.
+- **Panel lifetime** – videos are kept in memory only. Closing or minimizing hides SideHos to the tray and keeps favorites recording; quitting with **Close app** releases the appbar and stops recordings, and clears the video queue and stream sessions. Favorite rooms, output folder, and interval persist in `favorites.json`.
 
 ## Security notes
 
@@ -260,8 +304,8 @@ Consumed by LibVLC, not by the extension. Any request carrying an `Origin` heade
 
 ## Verification
 
-- `dotnet build SideHos.slnx` – 0 warnings, 0 errors.
-- `dotnet test tests\SideHos.Core.Tests\SideHos.Core.Tests.csproj` — 175 passing tests covering settings persistence and clamping, URL validation, time formatting, proxy URL building/parsing, HLS/DASH rewriting, MOUFLON decryption and proxy playlist rewriting, stream proxy behavior (headers, ranges, redirects, header scoping), and session registry.
+- `dotnet build SideHos.slnx` – 0 warnings, 0 errors (verified for this change on Linux with `-p:EnableWindowsTargeting=true`; the WPF assembly and XAML compile, but the Windows-only tray, appbar, WinForms `NotifyIcon`, focus, and FFmpeg/WinGet runtime paths were not run in that environment).
+- `dotnet test tests\SideHos.Core.Tests\SideHos.Core.Tests.csproj` — 196 passing tests. The favorites addition covers room URL parsing for all 11 sites, master-playlist variant parsing/selection, MOUFLON media-playlist parsing, and `favorites.json` persistence/normalization; existing tests cover settings persistence and clamping, URL validation, time formatting, proxy URL building/parsing, HLS/DASH rewriting, MOUFLON decryption and proxy playlist rewriting, stream proxy behavior (headers, ranges, redirects, header scoping), and session registry.
 - `node tests\extension\extension-logic.test.mjs` — playlist parsing, probe/enrichment, variant/segment pruning, page-source extraction, whole-stream/chunk filtering (DOM, media-load, XHR/fetch and Resource Timing evidence), Stripchat `__PRELOADED_STATE__` extraction and master URL construction, stale SPA state rejection, observed-HLS fallback, CDN URL canonicalisation, offline/private resolver statuses, authoritative resolver candidate suppression with error/not-found fallback, and background segment classification tests (no dependencies; uses Node's `vm` with stubbed browser APIs).
 - Live Stripchat checks: in real Twilight with the extension loaded, `content.js` extracted `__PRELOADED_STATE__` and the resolver returned the canonical edge master playlist (both with inline scan state and by fetching the room page), and the master playlist returned HTTP 200 from the extension context. The popup pipeline reduced 80 preview candidates to one `LIVE` master, and SideHos's `StreamProxy` plus LibVLC played live Stripchat streams for 5+ seconds with decrypted MOUFLON variant, init, and media segments fetched successfully through the proxy. Adding the canonical Stripchat master through the real SideHos API reported `isPlaying=true` with no error for 6+ seconds.
 - Regression checks for the reported Stripchat room-page failures: `ping.m3u8` health-check candidates are filtered out, leading unread counts such as `(7)` are stripped from the fallback title, the Stripchat listing fallback uses the accepted `limit=50` page size, stale state from SPA room-to-room navigation is ignored, background captures are scoped to the current SPA page URL, low-latency/variant URLs canonicalise to the standard master, and inconclusive resolver results fall back to captured streams. Verified in real Twilight that `Premium_destruction` resolves to its canonical master and shows one stream in the popup, and that SPA navigation from `Premium_destruction` to `Creamykat` reports the current room's state and keeps only `Creamykat`'s captured traffic; both rooms' canonical masters load without error in the SideHos app.

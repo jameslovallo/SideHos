@@ -96,8 +96,9 @@
                         Margin="4,0,0,0" />
             </Grid>
 
-            <!-- Seek row -->
-            <Grid Margin="0,7,0,0">
+            <!-- Seek row (hidden for live streams) -->
+            <Grid Margin="0,7,0,0"
+                  Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVis}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />

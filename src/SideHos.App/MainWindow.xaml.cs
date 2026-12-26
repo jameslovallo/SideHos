@@ -1,8 +1,9 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using SideHos.App.Models;
 using SideHos.App.Services;
@@ -12,8 +13,9 @@ namespace SideHos.App;
 
 /// <summary>
 /// The locked side panel. It reserves a true Windows appbar on the right edge
-/// of the selected display and intercepts every attempt to move, resize,
-/// minimize or hide the window.
+/// of the selected display. Closing or minimizing hides it to the notification
+/// area (ShowMo-style) while favorites keep polling and recording; restoring
+/// re-reserves the edge and focuses the panel.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -22,11 +24,14 @@ public partial class MainWindow : Window
 
     private readonly MainViewModel _viewModel;
     private AppBarService? _appBar;
+    private TrayIconService? _tray;
     private HwndSource? _source;
     private IntPtr _hwnd;
     private RECT _lockedRect;
     private bool _hasLockedRect;
     private bool _isClosing;
+    private bool _isExiting;
+    private bool _isHiddenToTray;
     private bool _appBarFailureShown;
     private bool _displaysRefreshPending;
 
@@ -37,6 +42,7 @@ public partial class MainWindow : Window
 
         DataContext = viewModel;
         viewModel.LayoutChanged += OnLayoutChanged;
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
     }
@@ -59,14 +65,127 @@ public partial class MainWindow : Window
         // Apply once more after the first layout pass so the reserved rect is
         // exactly what the shell accepted.
         ApplyLayout();
+
+        _tray = new TrayIconService();
+        _tray.OpenRequested += OnTrayOpenRequested;
+        _tray.CloseRequested += OnTrayCloseRequested;
+        _tray.UpdateRecordingCount(_viewModel.ActiveRecordings);
+        _tray.Show();
+        UpdateWindowIcon(_viewModel.ActiveRecordings);
+
         _ = _viewModel.StartBridgeAsync();
+        _ = _viewModel.StartFavoritesAsync();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(MainViewModel.ActiveRecordings))
+        {
+            return;
+        }
+
+        var active = _viewModel.ActiveRecordings;
+        _tray?.UpdateRecordingCount(active);
+        UpdateWindowIcon(active);
+    }
+
+    private void UpdateWindowIcon(int activeRecordings)
+    {
+        var path = TrayIconService.ResolveRecordingIconPath(activeRecordings);
+        if (path is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Icon = BitmapFrame.Create(new Uri(path), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        }
+        catch
+        {
+            // Keep the previous icon if the asset cannot be loaded.
+        }
+    }
+
+    private void OnTrayOpenRequested()
+        => Dispatcher.BeginInvoke(new Action(RestoreFromTray));
+
+    private void OnTrayCloseRequested()
+        => Dispatcher.BeginInvoke(new Action(ExitApplication));
+
+    /// <summary>Restores the panel from the tray, re-reserves the appbar, and focuses it.</summary>
+    public void RestoreFromTray()
+    {
+        if (_isExiting || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _isHiddenToTray = false;
+        if (WindowState != WindowState.Normal)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOW);
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_RESTORE);
+
+        if (_appBar is null)
+        {
+            _appBar = new AppBarService(_hwnd);
+            _appBar.PositionChanged += OnAppBarPositionChanged;
+        }
+
+        ApplyLayout();
+        Activate();
+        NativeMethods.SetForegroundWindow(_hwnd);
+    }
+
+    private void HideToTray()
+    {
+        if (_isExiting || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _isHiddenToTray = true;
+
+        // Release the reserved desktop strip while the panel is hidden so
+        // other windows can use the space. It is re-reserved on restore.
+        if (_appBar is not null)
+        {
+            _appBar.PositionChanged -= OnAppBarPositionChanged;
+            try
+            {
+                _appBar.Dispose();
+            }
+            catch
+            {
+                // Best effort.
+            }
+
+            _appBar = null;
+        }
+
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+    }
+
+    private void ExitApplication()
+    {
+        if (_isExiting)
+        {
+            return;
+        }
+
+        _isExiting = true;
+        Close();
     }
 
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
 
-        if (_isClosing || !_hasLockedRect || _hwnd == IntPtr.Zero)
+        if (_isClosing || _isHiddenToTray || !_hasLockedRect || _hwnd == IntPtr.Zero)
         {
             return;
         }
@@ -82,7 +201,7 @@ public partial class MainWindow : Window
 
     private void RestoreLockedWindow()
     {
-        if (_isClosing || _hwnd == IntPtr.Zero)
+        if (_isClosing || _isHiddenToTray || _hwnd == IntPtr.Zero)
         {
             return;
         }
@@ -109,7 +228,7 @@ public partial class MainWindow : Window
 
     private void ApplyLayout()
     {
-        if (_hwnd == IntPtr.Zero || _isClosing)
+        if (_hwnd == IntPtr.Zero || _isClosing || _isHiddenToTray)
         {
             return;
         }
@@ -204,14 +323,14 @@ public partial class MainWindow : Window
         switch (msg)
         {
             case NativeMethods.WM_WINDOWPOSCHANGING:
-                if (!_isClosing && _hasLockedRect)
+                if (!_isClosing && !_isHiddenToTray && _hasLockedRect)
                 {
                     var pos = Marshal.PtrToStructure<WINDOWPOS>(lParam);
                     pos.x = _lockedRect.Left;
                     pos.y = _lockedRect.Top;
                     pos.cx = _lockedRect.Width;
                     pos.cy = _lockedRect.Height;
-                    // Never let the shell cancel our show/hide transitions.
+                    // Never let the shell cancel our show transitions.
                     pos.flags &= ~NativeMethods.SWP_HIDEWINDOW;
                     Marshal.StructureToPtr(pos, lParam, fDeleteOld: false);
                 }
@@ -219,12 +338,23 @@ public partial class MainWindow : Window
 
             case NativeMethods.WM_SYSCOMMAND:
                 var command = (int)wParam & 0xFFF0;
-                if (command is NativeMethods.SC_MOVE or NativeMethods.SC_SIZE
-                    or NativeMethods.SC_MINIMIZE or NativeMethods.SC_MAXIMIZE)
+                if (command == NativeMethods.SC_MINIMIZE)
+                {
+                    handled = true;
+                    Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(HideToTray));
+                    return IntPtr.Zero;
+                }
+
+                if (command is NativeMethods.SC_MOVE or NativeMethods.SC_SIZE or NativeMethods.SC_MAXIMIZE)
                 {
                     handled = true;
                     return IntPtr.Zero;
                 }
+                break;
+
+            case NativeMethods.WM_SETTINGCHANGE:
+            case NativeMethods.WM_THEMECHANGED:
+                _tray?.RefreshTheme();
                 break;
 
             case WmDpiChanged:
@@ -301,9 +431,26 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (!_isExiting && !Environment.HasShutdownStarted)
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+
+        _isExiting = true;
         _isClosing = true;
 
         _viewModel.LayoutChanged -= OnLayoutChanged;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+
+        if (_tray is not null)
+        {
+            _tray.OpenRequested -= OnTrayOpenRequested;
+            _tray.CloseRequested -= OnTrayCloseRequested;
+            _tray.Dispose();
+            _tray = null;
+        }
 
         if (_appBar is not null)
         {
@@ -326,14 +473,19 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         // With ShutdownMode=OnMainWindowClose, WPF calls OnExit next, which
-        // disposes the view model (players, proxy and loopback bridge).
+        // disposes the view model (players, proxy, recorder and loopback bridge).
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
-            if (_viewModel.IsSettingsOpen)
+            if (_viewModel.IsFavoritesOpen)
+            {
+                _viewModel.CloseFavoritesCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (_viewModel.IsSettingsOpen)
             {
                 _viewModel.CloseSettingsCommand.Execute(null);
                 e.Handled = true;
@@ -354,6 +506,18 @@ public partial class MainWindow : Window
             {
                 AddUrlTextBox.Focus();
                 Keyboard.Focus(AddUrlTextBox);
+            }));
+        }
+    }
+
+    private void FavoritesPanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (FavoritesPanel.IsVisible)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                FavoriteUrlTextBox.Focus();
+                Keyboard.Focus(FavoriteUrlTextBox);
             }));
         }
     }

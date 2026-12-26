@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using SideHos.App.Models;
 using SideHos.App.Services;
+using SideHos.Core.Favorites;
 using SideHos.Core.Models;
 using SideHos.Core.Proxy;
 using SideHos.Core.Settings;
@@ -32,6 +34,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private AppSettings _settings;
     private int _panelWidth;
     private bool _pauseOthersOnPlay;
+    private readonly FavoritesSettingsStore _favoritesStore;
+    private readonly SiteResolver _resolver;
+    private readonly RecordingEngine _recorder;
+    private readonly DispatcherTimer _pollTimer;
+    private FavoritesSettings _favoritesSettings;
+    private bool _isFavoritesOpen;
+    private bool _favoritesStarted;
+    private bool _isCheckingFavorites;
+    private bool _installingFfmpeg;
+    private string _newFavoriteUrl = string.Empty;
+    private string _favoriteError = string.Empty;
+    private string _favoriteStatus = string.Empty;
+    private string _outputPath = string.Empty;
+    private int _pollIntervalIndex = 2;
+    private bool _isFfmpegAvailable = true;
     private bool _isSettingsOpen;
     private bool _isAddPanelOpen;
     private string _addUrl = string.Empty;
@@ -61,6 +78,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _panelWidth = Math.Clamp(_settings.PanelWidthDip, AppSettings.MinPanelWidthDip, MaxPanelWidth);
         _pauseOthersOnPlay = _settings.PauseOthersOnPlay;
 
+        _favoritesStore = new FavoritesSettingsStore();
+        _resolver = new SiteResolver();
+        _recorder = new RecordingEngine(_resolver);
+        _favoritesSettings = _favoritesStore.Load();
+        _outputPath = _favoritesSettings.OutputPath;
+        _pollIntervalIndex = PollIntervalToIndex(_favoritesSettings.PollIntervalSeconds);
+        _isFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+        LoadFavoriteRooms();
+
+        _pollTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(IntervalFromPollIndex(_pollIntervalIndex)),
+        };
+        _pollTimer.Tick += OnPollTimerTick;
+        _pollTimer.Start();
+
         OpenSettingsCommand = new RelayCommand(OpenSettings);
         CloseSettingsCommand = new RelayCommand(CloseSettings);
         OpenAddPanelCommand = new RelayCommand(OpenAddPanel);
@@ -68,6 +101,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         AddManualUrlCommand = new RelayCommand(AddManualUrl);
         RestoreDefaultsCommand = new RelayCommand(RestoreDefaults);
         _pauseAllCommand = new RelayCommand(PauseAll, () => IsAnyPlaying);
+        OpenFavoritesCommand = new RelayCommand(OpenFavorites);
+        CloseFavoritesCommand = new RelayCommand(CloseFavorites);
+        AddFavoriteCommand = new RelayCommand(AddFavorite);
+        PickOutputFolderCommand = new RelayCommand(PickOutputFolder);
+        InstallFfmpegCommand = new RelayCommand(InstallFfmpeg, () => !_installingFfmpeg && IsFfmpegMissing);
+        CheckFavoritesCommand = new RelayCommand(CheckFavoritesNow, () => Favorites.Count > 0 && !_isCheckingFavorites);
     }
 
     /// <summary>Raised when the appbar should be re-reserved (width or display changed).</summary>
@@ -75,6 +114,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<VideoItemViewModel> Videos { get; } = [];
     public ObservableCollection<DisplayOption> Displays { get; }
+    public ObservableCollection<FavoriteRoomViewModel> Favorites { get; } = [];
 
     public RelayCommand OpenSettingsCommand { get; }
     public RelayCommand CloseSettingsCommand { get; }
@@ -83,6 +123,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand AddManualUrlCommand { get; }
     public RelayCommand RestoreDefaultsCommand { get; }
     public RelayCommand PauseAllCommand => _pauseAllCommand;
+    public RelayCommand OpenFavoritesCommand { get; }
+    public RelayCommand CloseFavoritesCommand { get; }
+    public RelayCommand AddFavoriteCommand { get; }
+    public RelayCommand PickOutputFolderCommand { get; }
+    public RelayCommand InstallFfmpegCommand { get; }
+    public RelayCommand CheckFavoritesCommand { get; }
 
     public int MinPanelWidth => AppSettings.MinPanelWidthDip;
 
@@ -173,6 +219,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (changed && value)
             {
                 IsAddPanelOpen = false;
+                IsFavoritesOpen = false;
             }
 
             if (changed)
@@ -191,6 +238,26 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (changed && value)
             {
                 IsSettingsOpen = false;
+                IsFavoritesOpen = false;
+            }
+
+            if (changed)
+            {
+                OnPropertyChanged(nameof(IsVideoStackVisible));
+            }
+        }
+    }
+
+    public bool IsFavoritesOpen
+    {
+        get => _isFavoritesOpen;
+        set
+        {
+            var changed = SetProperty(ref _isFavoritesOpen, value);
+            if (changed && value)
+            {
+                IsSettingsOpen = false;
+                IsAddPanelOpen = false;
             }
 
             if (changed)
@@ -203,9 +270,90 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// The native video surfaces sit in their own HWNDs, which always render
     /// above WPF content. Collapse the stack while a sheet covers it so videos
-    /// never bleed through the settings or add-URL overlay.
+    /// never bleed through the settings, favorites or add-URL overlay.
     /// </summary>
-    public bool IsVideoStackVisible => !IsSettingsOpen && !IsAddPanelOpen;
+    public bool IsVideoStackVisible => !IsSettingsOpen && !IsAddPanelOpen && !IsFavoritesOpen;
+
+    public bool HasFavorites => Favorites.Count > 0;
+    public bool HasNoFavorites => Favorites.Count == 0;
+    public int ActiveRecordings => Favorites.Count(room => room.Recording);
+
+    public string NewFavoriteUrl
+    {
+        get => _newFavoriteUrl;
+        set
+        {
+            if (SetProperty(ref _newFavoriteUrl, value) && FavoriteError.Length > 0)
+            {
+                FavoriteError = string.Empty;
+            }
+        }
+    }
+
+    public string FavoriteError
+    {
+        get => _favoriteError;
+        private set
+        {
+            if (SetProperty(ref _favoriteError, value))
+            {
+                OnPropertyChanged(nameof(HasFavoriteError));
+            }
+        }
+    }
+
+    public bool HasFavoriteError => FavoriteError.Length > 0;
+
+    public string FavoriteStatus
+    {
+        get => _favoriteStatus;
+        private set
+        {
+            if (SetProperty(ref _favoriteStatus, value))
+            {
+                OnPropertyChanged(nameof(HasFavoriteStatus));
+            }
+        }
+    }
+
+    public bool HasFavoriteStatus => FavoriteStatus.Length > 0;
+
+    public string OutputPath
+    {
+        get => _outputPath;
+        private set => SetProperty(ref _outputPath, value);
+    }
+
+    public int PollIntervalIndex
+    {
+        get => _pollIntervalIndex;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 3);
+            if (!SetProperty(ref _pollIntervalIndex, clamped))
+            {
+                return;
+            }
+
+            _pollTimer.Interval = TimeSpan.FromSeconds(IntervalFromPollIndex(clamped));
+            SaveFavorites();
+        }
+    }
+
+    public bool IsFfmpegAvailable
+    {
+        get => _isFfmpegAvailable;
+        private set
+        {
+            if (SetProperty(ref _isFfmpegAvailable, value))
+            {
+                OnPropertyChanged(nameof(IsFfmpegMissing));
+                InstallFfmpegCommand?.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool IsFfmpegMissing => !IsFfmpegAvailable;
 
     public string AddUrl
     {
@@ -400,6 +548,507 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             AddError = $"Couldn't add that video. {ex.Message}";
         }
     }
+
+    private static readonly int[] PollIntervals = [30, 60, 120, 300];
+
+    private static int IntervalFromPollIndex(int index) => PollIntervals[Math.Clamp(index, 0, PollIntervals.Length - 1)];
+
+    private static int PollIntervalToIndex(int seconds) => seconds switch
+    {
+        30 => 0,
+        60 => 1,
+        300 => 3,
+        _ => 2,
+    };
+
+    private readonly Dictionary<string, int> _recordingGenerations = new(StringComparer.OrdinalIgnoreCase);
+
+    private void LoadFavoriteRooms()
+    {
+        foreach (var saved in _favoritesSettings.Rooms)
+        {
+            var room = SiteResolver.ParseRoomUrl(saved.Url);
+            if (room is null || Favorites.Any(existing =>
+                    string.Equals(existing.Room.Key, room.Key, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            AddFavoriteViewModel(room, saved);
+        }
+
+        OnPropertyChanged(nameof(HasFavorites));
+        OnPropertyChanged(nameof(HasNoFavorites));
+    }
+
+    private FavoriteRoomViewModel AddFavoriteViewModel(RoomInfo room, FavoriteRoomSettings saved)
+    {
+        var item = new FavoriteRoomViewModel(
+            room,
+            saved,
+            RemoveFavorite,
+            OnFavoriteEnabledChanged,
+            OnFavoriteQualityChanged);
+        Favorites.Add(item);
+        return item;
+    }
+
+    /// <summary>Starts thumbnail loading and the first favorite-room check after the window is shown.</summary>
+    public async Task StartFavoritesAsync()
+    {
+        if (_favoritesStarted || _disposed)
+        {
+            return;
+        }
+
+        _favoritesStarted = true;
+        if (Favorites.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var room in Favorites.ToList())
+        {
+            _ = FetchThumbnailAsync(room);
+        }
+
+        await CheckFavoritesAsync();
+    }
+
+    private void OpenFavorites()
+    {
+        IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+        IsFavoritesOpen = true;
+    }
+
+    private void CloseFavorites()
+    {
+        IsFavoritesOpen = false;
+    }
+
+    private void AddFavorite()
+    {
+        _ = AddFavoriteAsync();
+    }
+
+    private void CheckFavoritesNow()
+    {
+        _ = CheckFavoritesAsync();
+    }
+
+    private async Task AddFavoriteAsync()
+    {
+        var input = NewFavoriteUrl.Trim();
+        if (input.Length == 0)
+        {
+            FavoriteError = "Paste a room URL from a supported site.";
+            return;
+        }
+
+        var room = SiteResolver.ParseRoomUrl(input);
+        if (room is null)
+        {
+            FavoriteError = "Enter a room URL from Chaturbate, Stripchat, Cam4, CamSoda, BongaCams, Flirt4Free, MyFreeCams, Streamate, XloveCam, Dreamcam or FC2Live.";
+            return;
+        }
+
+        if (Favorites.Any(existing => string.Equals(existing.Room.Key, room.Key, StringComparison.OrdinalIgnoreCase)))
+        {
+            FavoriteError = "That room is already in your favorites.";
+            return;
+        }
+
+        var item = AddFavoriteViewModel(room, new FavoriteRoomSettings { Url = room.Url, Enabled = true });
+        NewFavoriteUrl = string.Empty;
+        FavoriteError = string.Empty;
+        SaveFavorites();
+        RaiseFavoritesChanged();
+
+        _ = FetchThumbnailAsync(item);
+        await CheckFavoriteAsync(item);
+        FavoriteStatus = "Favorites are checked every " + FormatInterval(IntervalFromPollIndex(PollIntervalIndex)) + ".";
+    }
+
+    private async Task FetchThumbnailAsync(FavoriteRoomViewModel room)
+    {
+        try
+        {
+            var url = await _resolver.GetThumbnailAsync(room.Room);
+            if (!_disposed && !string.IsNullOrWhiteSpace(url))
+            {
+                if (_dispatcher.CheckAccess())
+                {
+                    room.SetThumbnailUrl(url);
+                }
+                else
+                {
+                    _ = _dispatcher.BeginInvoke(new Action(() => room.SetThumbnailUrl(url)));
+                }
+            }
+        }
+        catch
+        {
+            // Thumbnails are optional.
+        }
+    }
+
+    private void OnPollTimerTick(object? sender, EventArgs e)
+    {
+        _ = CheckFavoritesAsync();
+    }
+
+    private async Task CheckFavoritesAsync()
+    {
+        if (_disposed || _isCheckingFavorites || Favorites.Count == 0)
+        {
+            return;
+        }
+
+        _isCheckingFavorites = true;
+        CheckFavoritesCommand.RaiseCanExecuteChanged();
+        var rooms = Favorites.ToList();
+        FavoriteStatus = rooms.Count == 1 ? "Checking 1 favorite room..." : $"Checking {rooms.Count} favorite rooms...";
+        IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+        try
+        {
+            foreach (var room in rooms)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                try
+                {
+                    await CheckFavoriteAsync(room);
+                }
+                catch (Exception ex)
+                {
+                    room.SetStatus("Check failed: " + ex.Message);
+                }
+            }
+
+            FavoriteStatus = rooms.Count == 1
+                ? "Checked 1 favorite room."
+                : $"Checked {rooms.Count} favorite rooms.";
+        }
+        finally
+        {
+            _isCheckingFavorites = false;
+            CheckFavoritesCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private async Task CheckFavoriteAsync(FavoriteRoomViewModel room)
+    {
+        var result = await _resolver.CheckRoomAsync(room.Room, room.Quality);
+        if (_disposed || !Favorites.Contains(room))
+        {
+            return;
+        }
+
+        IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+        room.SetOnline(result.Online, result.Height);
+        if (!result.Online)
+        {
+            if (room.Recording)
+            {
+                StopRecording(room);
+            }
+
+            return;
+        }
+
+        if (room.Enabled)
+        {
+            TryStartRecording(room);
+        }
+    }
+
+    private void TryStartRecording(FavoriteRoomViewModel room)
+    {
+        if (_disposed || !room.Online || !room.Enabled || room.Recording)
+        {
+            return;
+        }
+
+        IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+        if (!IsFfmpegAvailable)
+        {
+            room.SetStatus("Online; install FFmpeg to record.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(OutputPath))
+        {
+            room.SetStatus("Choose a save folder first.");
+            return;
+        }
+
+        var generation = _recordingGenerations.GetValueOrDefault(room.Room.Key) + 1;
+        _recordingGenerations[room.Room.Key] = generation;
+        var started = _recorder.Start(
+            room.Room,
+            room.Quality,
+            OutputPath,
+            message => OnRecordingStatus(room, generation, message));
+        if (!started)
+        {
+            return;
+        }
+
+        room.SetRecording(true);
+        room.SetStatus("Starting recording...");
+        RaiseRecordingCountChanged();
+    }
+
+    private void OnRecordingStatus(FavoriteRoomViewModel room, int generation, string message)
+    {
+        _dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_disposed || _recordingGenerations.GetValueOrDefault(room.Room.Key) != generation)
+            {
+                return;
+            }
+
+            room.SetStatus(message);
+            var isStartNotice = message.StartsWith("Recording ", StringComparison.Ordinal) &&
+                                !message.StartsWith("Recording stopped", StringComparison.Ordinal) &&
+                                !message.StartsWith("Recording failed", StringComparison.Ordinal);
+            if (isStartNotice)
+            {
+                if (!room.Recording)
+                {
+                    room.SetRecording(true);
+                    RaiseRecordingCountChanged();
+                }
+
+                return;
+            }
+
+            if (message.StartsWith("Combining ", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var terminal = message.StartsWith("Recording failed:", StringComparison.Ordinal) ||
+                           message.StartsWith("Recording stopped", StringComparison.Ordinal) ||
+                           message.StartsWith("Stream ended", StringComparison.Ordinal) ||
+                           message.Contains("saved to", StringComparison.Ordinal) ||
+                           message.Contains("could be saved", StringComparison.Ordinal);
+            if (terminal && room.Recording)
+            {
+                room.SetRecording(false);
+                RaiseRecordingCountChanged();
+            }
+        }));
+    }
+
+    private void StopRecording(FavoriteRoomViewModel room)
+    {
+        if (!room.Recording)
+        {
+            return;
+        }
+
+        _recorder.Stop(room.Room.Key);
+        room.SetRecording(false);
+        room.SetStatus("Stopping recording...");
+        RaiseRecordingCountChanged();
+    }
+
+    private void RemoveFavorite(FavoriteRoomViewModel room)
+    {
+        StopRecording(room);
+        if (!Favorites.Remove(room))
+        {
+            return;
+        }
+
+        _recordingGenerations.Remove(room.Room.Key);
+        SaveFavorites();
+        RaiseFavoritesChanged();
+    }
+
+    private void OnFavoriteEnabledChanged(FavoriteRoomViewModel room)
+    {
+        SaveFavorites();
+        if (!room.Enabled)
+        {
+            StopRecording(room);
+            room.SetStatus(room.Online ? "Online · recording off" : "Offline · recording off");
+            return;
+        }
+
+        if (room.Online)
+        {
+            TryStartRecording(room);
+        }
+    }
+
+    private void OnFavoriteQualityChanged(FavoriteRoomViewModel room)
+    {
+        SaveFavorites();
+        if (room.Recording)
+        {
+            // Changing quality stops the current file; the next check starts
+            // a new recording at the selected height.
+            StopRecording(room);
+        }
+    }
+
+    private void PickOutputFolder()
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = "Choose where SideHos saves recordings",
+                InitialDirectory = Directory.Exists(OutputPath)
+                    ? OutputPath
+                    : Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            };
+            if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+            {
+                OutputPath = dialog.FolderName;
+                SaveFavorites();
+            }
+        }
+        catch (Exception ex)
+        {
+            FavoriteStatus = "Could not open the folder picker: " + ex.Message;
+        }
+    }
+
+    private void InstallFfmpeg()
+    {
+        if (_installingFfmpeg)
+        {
+            return;
+        }
+
+        _installingFfmpeg = true;
+        InstallFfmpegCommand.RaiseCanExecuteChanged();
+        FavoriteStatus = "Installing FFmpeg with WinGet...";
+        Task.Run(() =>
+        {
+            try
+            {
+                using var process = new Process
+                {
+                    StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "winget",
+                        Arguments = "install --id Gyan.FFmpeg --exact --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity",
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                    },
+                };
+                if (!process.Start())
+                {
+                    return "WinGet could not start. Install FFmpeg from ffmpeg.org, then restart SideHos.";
+                }
+
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(300_000))
+                {
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch
+                    {
+                        // Best effort.
+                    }
+
+                    return "WinGet timed out while installing FFmpeg.";
+                }
+
+                var output = stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult();
+                if (process.ExitCode == 0)
+                {
+                    return "FFmpeg installed. If recording still asks for FFmpeg, restart SideHos.";
+                }
+
+                var detail = output.Trim();
+                if (detail.Length > 220)
+                {
+                    detail = detail[^220..];
+                }
+
+                return string.IsNullOrEmpty(detail)
+                    ? $"WinGet exited with code {process.ExitCode}."
+                    : $"WinGet could not install FFmpeg: {detail}";
+            }
+            catch (Exception ex)
+            {
+                return "FFmpeg could not be installed: " + ex.Message;
+            }
+        }).ContinueWith(task =>
+        {
+            _dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _installingFfmpeg = false;
+                IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+                InstallFfmpegCommand.RaiseCanExecuteChanged();
+                FavoriteStatus = task.IsFaulted ? "FFmpeg could not be installed." : task.Result;
+                if (IsFfmpegAvailable)
+                {
+                    foreach (var room in Favorites.ToList())
+                    {
+                        if (room.Online && room.Enabled && !room.Recording)
+                        {
+                            TryStartRecording(room);
+                        }
+                    }
+                }
+            }));
+        });
+    }
+
+    private void SaveFavorites()
+    {
+        _favoritesSettings = new FavoritesSettings
+        {
+            PollIntervalSeconds = IntervalFromPollIndex(PollIntervalIndex),
+            OutputPath = OutputPath,
+            Rooms = Favorites.Select(room => room.ToSettings()).ToList(),
+        };
+
+        try
+        {
+            _favoritesStore.Save(_favoritesSettings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            FavoriteStatus = "Favorites could not be saved: " + ex.Message;
+        }
+    }
+
+    private void RaiseFavoritesChanged()
+    {
+        OnPropertyChanged(nameof(HasFavorites));
+        OnPropertyChanged(nameof(HasNoFavorites));
+        RaiseRecordingCountChanged();
+        CheckFavoritesCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RaiseRecordingCountChanged()
+    {
+        OnPropertyChanged(nameof(ActiveRecordings));
+    }
+
+    private static string FormatInterval(int seconds) => seconds < 60
+        ? $"{seconds} seconds"
+        : seconds == 60 ? "minute" : $"{seconds / 60} minutes";
 
     private void RestoreDefaults()
     {
@@ -706,6 +1355,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _activeVideo = null;
 
         Videos.Clear();
+        _pollTimer.Stop();
+        try
+        {
+            _recorder.Dispose();
+        }
+        catch
+        {
+            // Best effort while exiting.
+        }
+
+        _resolver.Dispose();
         _apiServer?.Dispose();
         _apiServer = null;
         _proxy?.Dispose();

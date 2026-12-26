@@ -53,12 +53,24 @@ const stripchatMasterUrl =
   "https://edge-hls.doppiocdn.net/hls/296988889/master/296988889_auto.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9&_HLS_msn=1&_HLS_part=0";
 const stripchatVariantUrl =
   "https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9";
+const stripchatVariant480Url =
+  "https://media-hls.doppiocdn.net/b-hls-28/296988889/296988889_480p.m3u8?psch=v2&pkey=Fq6m2TO2ZeBkRPm9";
 const stripchatMasterText = `#EXTM3U
 #EXT-X-VERSION:6
 #EXT-X-MOUFLON:PSCH:v2:Fq6m2TO2ZeBkRPm9
 #EXT-X-MOUFLON:PSCH:v2:OLzu7QlySkG2fVRn
 #EXT-X-STREAM-INF:BANDWIDTH=224153,RESOLUTION=1280x720,NAME="720p"
 ${stripchatVariantUrl}
+#EXT-X-STREAM-INF:BANDWIDTH=650000,RESOLUTION=854x480,NAME="480p"
+${stripchatVariant480Url}
+`;
+const multiMasterText = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720
+720p-low.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720
+720p-high.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080
+1080p.m3u8
 `;
 const stripchatVariantText = `#EXTM3U
 #EXT-X-MOUFLON:PSCH:v2:Fq6m2TO2ZeBkRPm9
@@ -73,11 +85,17 @@ https://media-hls.doppiocdn.net/b-hls-28/media.mp4
 https://media-hls.doppiocdn.net/b-hls-28/media.mp4
 `;
 
+const multiBase = "https://cdn.example.com/live/";
 const routes = new Map([
   [stripchatMasterUrl, { text: stripchatMasterText }],
   [stripchatVariantUrl, { text: stripchatVariantText }],
+  [stripchatVariant480Url, { text: stripchatVariantText }],
   ["https://cdn.example.com/live/master.m3u8", { text: masterText }],
   ["https://cdn.example.com/live/720p/index.m3u8", { text: liveMediaText }],
+  ["https://cdn.example.com/live/multi.m3u8", { text: multiMasterText }],
+  [`${multiBase}720p-low.m3u8`, { text: siteVariantText }],
+  [`${multiBase}720p-high.m3u8`, { text: siteVariantText }],
+  [`${multiBase}1080p.m3u8`, { text: siteVariantText }],
   ["https://media.example.com/live.m3u8", { text: mediaText }],
   ["https://site.example/assets/live.m3u8", { text: siteMasterText }],
   ["https://site.example/assets/variant/index.m3u8", { text: siteVariantText }],
@@ -109,7 +127,7 @@ const popupContext = vm.createContext({
 });
 vm.runInContext(resolversSource, popupContext, { filename: "site-resolvers.js" });
 vm.runInContext(
-  popupSource + "\n;globalThis.__test = { parseHlsPlaylist, enrichHlsCandidates, mergeCandidates, classifyByUrl, isChunkFileCandidate, hasWholeFileEvidence, siteResolutionMessage };",
+  popupSource + "\n;globalThis.__test = { parseHlsPlaylist, enrichHlsCandidates, mergeCandidates, classifyByUrl, isChunkFileCandidate, hasWholeFileEvidence, siteResolutionMessage, buildPayload };",
   popupContext,
   { filename: "popup.js" },
 );
@@ -126,6 +144,15 @@ assert.deepEqual([...parsedMaster.streamVariants], [
   "https://cdn.example.com/live/360p/index.m3u8",
   "https://cdn.example.com/live/720p/index.m3u8",
 ]);
+assert.equal(parsedMaster.variantDetails.length, 2, "only STREAM-INF variants have resolution metadata");
+assert.deepEqual(
+  [...parsedMaster.variantDetails.map((detail) => [detail.url, detail.width, detail.height, detail.bandwidth])],
+  [
+    ["https://cdn.example.com/live/360p/index.m3u8", 640, 360, 800000],
+    ["https://cdn.example.com/live/720p/index.m3u8", 1280, 720, 2500000],
+  ],
+  "master variant resolution/bandwidth attributes are parsed",
+);
 
 const parsedLive = popup.parseHlsPlaylist(liveMediaText, "https://cdn.example.com/live/720p/index.m3u8");
 assert.equal(parsedLive.isMaster, false);
@@ -186,13 +213,16 @@ const enriched = await popup.enrichHlsCandidates(merged.supported);
 const urls = enriched.map((item) => item.url);
 console.log("Enriched URLs:", urls);
 
-assert.ok(urls.includes("https://cdn.example.com/live/master.m3u8"), "master kept");
+assert.ok(urls.includes("https://cdn.example.com/live/360p/index.m3u8"), "360p variant stream emitted");
+assert.ok(urls.includes("https://cdn.example.com/live/720p/index.m3u8"), "720p variant stream emitted");
+assert.ok(!urls.includes("https://cdn.example.com/live/master.m3u8"), "master expanded into one stream per resolution");
 assert.ok(urls.includes("https://media.example.com/live.m3u8"), "media playlist kept");
-assert.ok(urls.includes("https://site.example/assets/live.m3u8"), "page-source master kept");
+assert.ok(urls.includes("https://site.example/assets/variant/index.m3u8"), "page-source master expanded to its variant");
+assert.ok(!urls.includes("https://site.example/assets/live.m3u8"), "page-source master itself is replaced by its resolution");
 assert.ok(urls.includes("https://files.example.org/videos/movie.mp4"), "unrelated large mp4 kept");
 assert.ok(urls.includes("https://other.example.org/12345.mp4"), "whole-file-evidence numeric mp4 kept");
 assert.equal(merged.chunkCount, 6, "segment-named and small script-fetched files counted as chunks");
-assert.ok(!urls.includes("https://cdn.example.com/live/720p/index.m3u8"), "variant pruned");
+assert.equal(urls.filter((url) => url === "https://cdn.example.com/live/720p/index.m3u8").length, 1, "captured variant is not duplicated beside the expanded master variant");
 assert.ok(!urls.includes("https://seg.example.net/chunks/1001.mp4"), "exact segment pruned");
 assert.ok(!urls.includes("https://seg.example.net/chunks/9999.mp4"), "same-dir segment pruned");
 assert.ok(!urls.includes("https://seg.example.net/chunks/opaque.mp4"), "large opaque segment pruned via playlist segment list");
@@ -204,17 +234,58 @@ assert.ok(!urls.includes("https://site.example/assets/not-real.m3u8"), "unverifi
 assert.ok(!urls.includes("https://site.example/assets/missing.m3u8"), "unreachable page-source playlist dropped");
 
 const byUrl = new Map(enriched.map((item) => [item.url, item]));
-assert.equal(byUrl.get("https://cdn.example.com/live/master.m3u8").playlistType, "master");
-assert.equal(byUrl.get("https://cdn.example.com/live/master.m3u8").isLive, true, "live propagates from variant");
+const cdn720 = byUrl.get("https://cdn.example.com/live/720p/index.m3u8");
+assert.equal(cdn720.playlistType, "variant");
+assert.equal(cdn720.width, 1280);
+assert.equal(cdn720.height, 720);
+assert.equal(cdn720.resolutionLabel, "720p");
+assert.equal(cdn720.isLive, true, "live propagates from variant");
+assert.ok(cdn720.title.includes("720p"), "resolution is added to the stream title");
+const cdn360 = byUrl.get("https://cdn.example.com/live/360p/index.m3u8");
+assert.equal(cdn360.width, 640);
+assert.equal(cdn360.height, 360);
+assert.equal(cdn360.resolutionLabel, "360p");
+assert.equal(cdn360.isLive, true);
 assert.equal(byUrl.get("https://media.example.com/live.m3u8").playlistType, "media");
 assert.equal(byUrl.get("https://media.example.com/live.m3u8").isLive, false);
-assert.equal(byUrl.get("https://site.example/assets/live.m3u8").playlistType, "master");
-assert.equal(byUrl.get("https://site.example/assets/live.m3u8").isLive, true, "live found via variant probe");
-assert.equal(byUrl.get("https://site.example/assets/live.m3u8").from.includes("source"), true);
+const siteVariant = byUrl.get("https://site.example/assets/variant/index.m3u8");
+assert.equal(siteVariant.playlistType, "variant");
+assert.equal(siteVariant.isLive, true, "live found via variant probe");
+assert.equal(siteVariant.from.includes("source"), true);
 
-// First item should be a master HLS playlist.
+// First item is the highest-resolution variant of the first master.
 assert.equal(enriched[0].kind, "hls");
-assert.equal(enriched[0].playlistType, "master");
+assert.equal(enriched[0].playlistType, "variant");
+assert.equal(enriched[0].height, 720);
+
+// One stream per resolution, highest bitrate wins for duplicate resolutions.
+const multiMerged = popup.mergeCandidates(
+  { id: 7, title: "Multi", url: "https://example.com/multi" },
+  [{
+    url: "https://cdn.example.com/live/multi.m3u8",
+    kind: "hls",
+    contentType: "application/vnd.apple.mpegurl",
+    resourceType: "xmlhttprequest",
+    httpStatus: 200,
+    from: "network",
+  }],
+  null,
+);
+const multiEnriched = await popup.enrichHlsCandidates(multiMerged.supported);
+assert.deepEqual(
+  [...multiEnriched.map((item) => item.url)],
+  [
+    "https://cdn.example.com/live/1080p.m3u8",
+    "https://cdn.example.com/live/720p-high.m3u8",
+  ],
+  "one item per resolution; lower-bitrate duplicate 720p variant is dropped",
+);
+assert.equal(multiEnriched[0].width, 1920);
+assert.equal(multiEnriched[0].height, 1080);
+assert.equal(multiEnriched[1].width, 1280);
+assert.equal(multiEnriched[1].height, 720);
+assert.equal(multiEnriched[0].resolutionLabel, "1080p");
+assert.equal(multiEnriched[1].resolutionLabel, "720p");
 
 // Probe credentials include cookies.
 assert.ok(calls.some((call) => call.url === "https://cdn.example.com/live/master.m3u8" && call.init.credentials === "include"));
@@ -318,7 +389,9 @@ const mixed = popup.mergeCandidates(
 );
 const mixedEnriched = await popup.enrichHlsCandidates(mixed.supported);
 const mixedUrls = mixedEnriched.map((item) => item.url);
-assert.ok(mixedUrls.includes("https://cdn.example.com/live/master.m3u8"));
+assert.ok(mixedUrls.includes("https://cdn.example.com/live/720p/index.m3u8"));
+assert.ok(mixedUrls.includes("https://cdn.example.com/live/360p/index.m3u8"));
+assert.ok(!mixedUrls.includes("https://cdn.example.com/live/master.m3u8"));
 assert.ok(mixedUrls.includes("https://cdn.example.com/live/trailer.mp4"), "whole direct file beside a playlist kept");
 
 /* ---------------- site resolver tests ---------------- */
@@ -394,6 +467,22 @@ const resolverRoutes = new Map([
   [
     "https://stripchat.com/blockedmodel",
     { text: '<html><script>window.__PRELOADED_STATE__ = {};</script></html>', contentType: "text/html" },
+  ],
+  [
+    "https://manifest-server.naiadsystems.com/live/s:streammodel.json?last=load&format=mp4-hls",
+    {
+      json: {
+        formats: {
+          "mp4-hls": {
+            encodings: [
+              { location: "https://cdn.streamate.example/360p.m3u8", videoWidth: 640, videoHeight: 360, bandwidth: 800000 },
+              { location: "https://cdn.streamate.example/720p.m3u8", videoWidth: 1280, videoHeight: 720, bandwidth: 2400000 },
+              { location: "https://cdn.streamate.example/720p-low.m3u8", videoWidth: 1280, videoHeight: 720, bandwidth: 1500000 },
+            ],
+          },
+        },
+      },
+    },
   ],
 ]);
 const resolverContext = vm.createContext({
@@ -543,6 +632,37 @@ assert.equal(
   "unrelated preview URLs are not rewritten",
 );
 
+// Streamate returns per-quality encodings instead of a master playlist; the
+// resolver exposes one playable stream per resolution (highest bitrate wins
+// when two encodings share a resolution).
+const streamateRoom = sites.parseRoomPage("https://streamate.com/cam/streammodel");
+const streamateResolved = await sites.resolveRoomStream(streamateRoom, {});
+assert.equal(streamateResolved.status, "resolved");
+assert.equal(streamateResolved.streams.length, 2, "one stream per Streamate resolution");
+assert.deepEqual(
+  [...streamateResolved.streams.map((stream) => stream.url)],
+  [
+    "https://cdn.streamate.example/720p.m3u8",
+    "https://cdn.streamate.example/360p.m3u8",
+  ],
+);
+assert.equal(streamateResolved.streams[0].height, 720);
+assert.equal(streamateResolved.streams[0].width, 1280);
+assert.equal(streamateResolved.streams[0].title, "streammodel · 720p");
+assert.equal(streamateResolved.streams[1].height, 360);
+assert.equal(streamateResolved.streams[1].title, "streammodel · 360p");
+assert.equal(streamateResolved.stream.url, "https://cdn.streamate.example/720p.m3u8");
+const streamateMerged = popup.mergeCandidates(
+  { id: 30, title: "streammodel - Streamate", url: "https://streamate.com/cam/streammodel" },
+  [],
+  null,
+  { room: streamateRoom, result: streamateResolved },
+);
+assert.equal(streamateMerged.supported.length, 2);
+assert.ok(streamateMerged.supported.every((item) => item.from.includes("site")));
+assert.equal(streamateMerged.supported[0].height, 720);
+assert.equal(streamateMerged.supported[1].height, 360);
+
 // A resolved StripChat room replaces all preview/template noise with the
 // canonical master playlist, and enrich probes it as a live master.
 const stripchatScan = {
@@ -590,10 +710,21 @@ assert.equal(stripchatMerged.supported[0].poster, "https://img.doppiocdn.net/ava
 assert.equal(stripchatMerged.unsupported.length, 0, "resolved stream suppresses the blob-player warning");
 assert.equal(stripchatMerged.chunkCount, 0);
 const stripchatEnriched = await popup.enrichHlsCandidates(stripchatMerged.supported);
-assert.equal(stripchatEnriched.length, 1);
-assert.equal(stripchatEnriched[0].url, stripchatMasterUrl);
-assert.equal(stripchatEnriched[0].playlistType, "master");
+assert.equal(stripchatEnriched.length, 2, "StripChat master expands to one stream per resolution");
+assert.deepEqual(
+  [...stripchatEnriched.map((item) => item.url)],
+  [stripchatVariantUrl, stripchatVariant480Url],
+  "StripChat variants are ordered highest resolution first",
+);
+assert.equal(stripchatEnriched[0].playlistType, "variant");
+assert.equal(stripchatEnriched[0].width, 1280);
+assert.equal(stripchatEnriched[0].height, 720);
+assert.equal(stripchatEnriched[0].title, "itslittlelucia · 720p");
 assert.equal(stripchatEnriched[0].isLive, true, "LIVE propagates from the MOUFLON variant");
+assert.equal(stripchatEnriched[1].width, 854);
+assert.equal(stripchatEnriched[1].height, 480);
+assert.equal(stripchatEnriched[1].title, "itslittlelucia · 480p");
+assert.ok(stripchatEnriched.every((item) => item.from.includes("site")));
 assert.ok(
   calls.some((call) => call.url === stripchatMasterUrl && call.init.credentials === "include"),
   "StripChat master was probed with cookies",
@@ -601,6 +732,10 @@ assert.ok(
 assert.ok(
   calls.some((call) => call.url === stripchatVariantUrl),
   "StripChat variant was probed for live metadata",
+);
+assert.ok(
+  calls.some((call) => call.url === stripchatVariant480Url),
+  "StripChat 480p variant was probed too",
 );
 
 // Offline/private rooms suppress unrelated preview streams and explain why.
@@ -691,6 +826,19 @@ assert.equal(
   "Rakses2 Cam Model: Free Live Sex Show & Chat | Stripchat",
   "leading unread count is removed from the fallback title",
 );
+
+// The payload tells SideHos whether a stream is live, so live streams can
+// hide the progress bar in the panel.
+const livePayload = await popup.buildPayload(
+  { url: "https://cdn.example.com/live/720p.m3u8", kind: "hls", title: "Live", isLive: true, from: [] },
+  { id: 9, url: "https://example.com/live" },
+);
+assert.equal(livePayload.isLive, true, "live streams are flagged in the API payload");
+const vodPayload = await popup.buildPayload(
+  { url: "https://cdn.example.com/vod/movie.mp4", kind: "file", title: "Movie", isLive: false, from: [] },
+  { id: 9, url: "https://example.com/vod" },
+);
+assert.equal(vodPayload.isLive, false, "pre-recorded videos are flagged as not live");
 
 /* ---------------- content.js tests ---------------- */
 

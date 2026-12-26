@@ -21,6 +21,7 @@ public sealed class VideoRequestValidatorTests
             Authorization = "Bearer secret",
             Poster = "https://img.example.com/poster.jpg",
             DurationSeconds = 1234.5,
+            IsLive = true,
             Autoplay = false,
             Headers = new Dictionary<string, string>
             {
@@ -41,6 +42,7 @@ public sealed class VideoRequestValidatorTests
         Assert.Equal("Bearer secret", video.Authorization);
         Assert.Equal("https://img.example.com/poster.jpg", video.Poster!.AbsoluteUri);
         Assert.Equal(TimeSpan.FromSeconds(1234.5), video.Duration);
+        Assert.True(video.IsLive);
         Assert.False(video.Autoplay);
         Assert.Equal("xyz", video.ExtraHeaders["X-Playback-Token"]);
     }
@@ -63,6 +65,7 @@ public sealed class VideoRequestValidatorTests
         Assert.Null(video.Authorization);
         Assert.Null(video.Poster);
         Assert.Null(video.Duration);
+        Assert.Null(video.IsLive);
         Assert.Equal(VideoRequestValidator.DefaultUserAgent, video.UserAgent);
         Assert.True(video.Autoplay);
         Assert.Equal("movie", video.Title);

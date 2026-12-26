@@ -38,7 +38,7 @@ const GENERIC_TITLES = new Set([
 const GENERIC_FILE_NAMES = /^(master|index|playlist|manifest|main|video|media|stream|chunklist|prog_index)$/i;
 
 const PLAYLIST_PROBE_LIMIT = 16;
-const MAX_EXTRA_VARIANT_PROBES = 8;
+const MAX_EXTRA_VARIANT_PROBES = 24;
 const PLAYLIST_PROBE_TIMEOUT_MS = 4500;
 const MAX_SEGMENT_FILE_BYTES = 16 * 1024 * 1024;
 
@@ -226,10 +226,83 @@ function attributeUri(line) {
   return match ? match[1] : "";
 }
 
+function positiveNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.round(number) : 0;
+}
+
+/** Parses an HLS attribute list while keeping commas inside quoted strings. */
+function parseAttributeList(value) {
+  const attributes = {};
+  const text = String(value || "");
+  let index = 0;
+  while (index < text.length) {
+    while (index < text.length && (text[index] === "," || text[index] === " " || text[index] === "\t")) {
+      index += 1;
+    }
+    if (index >= text.length) {
+      break;
+    }
+    const equals = text.indexOf("=", index);
+    if (equals < 0) {
+      break;
+    }
+    const key = text.slice(index, equals).trim().toUpperCase();
+    index = equals + 1;
+    let attributeValue = "";
+    if (text[index] === '"') {
+      index += 1;
+      const start = index;
+      while (index < text.length && text[index] !== '"') {
+        index += 1;
+      }
+      attributeValue = text.slice(start, index);
+      if (text[index] === '"') {
+        index += 1;
+      }
+    } else {
+      const start = index;
+      while (index < text.length && text[index] !== ",") {
+        index += 1;
+      }
+      attributeValue = text.slice(start, index).trim();
+    }
+    if (key) {
+      attributes[key] = attributeValue;
+    }
+  }
+  return attributes;
+}
+
+function parseResolutionAttribute(value) {
+  const match = /^(\d+)\s*x\s*(\d+)$/i.exec(String(value || "").trim());
+  if (!match) {
+    return { width: 0, height: 0 };
+  }
+  return { width: positiveNumber(match[1]), height: positiveNumber(match[2]) };
+}
+
+function resolutionLabelFor(item) {
+  if (!item) {
+    return "";
+  }
+  if (item.height > 0) {
+    return `${item.height}p`;
+  }
+  if (typeof item.name === "string" && item.name.trim()) {
+    return item.name.trim();
+  }
+  if (item.bandwidth > 0) {
+    return `${Math.round(item.bandwidth / 1000)} kbps`;
+  }
+  return "";
+}
+
 /**
  * Parses an HLS playlist the way ShowMo's ParseMasterPlaylist /
- * ParseMediaPlaylist do: master playlists yield variant/rendition URLs, media
- * playlists yield segment/init/key URLs and a live flag (no #EXT-X-ENDLIST).
+ * ParseMediaPlaylist do: master playlists yield variant/rendition URLs (plus
+ * resolution metadata for #EXT-X-STREAM-INF variants), media playlists yield
+ * segment/init/key URLs and a live flag (no #EXT-X-ENDLIST).
  */
 function parseHlsPlaylist(text, baseUrl) {
   if (typeof text !== "string" || !text.includes("#EXTM3U")) {
@@ -239,8 +312,10 @@ function parseHlsPlaylist(text, baseUrl) {
   const lines = text.split(/\r?\n/).map((line) => line.trim());
   const variants = [];
   const streamVariants = [];
+  const variantDetails = [];
   const segments = [];
   let expectVariant = false;
+  let pendingVariant = null;
   let expectSegment = false;
   let hasExtinf = false;
   let hasEndlist = false;
@@ -249,7 +324,9 @@ function parseHlsPlaylist(text, baseUrl) {
     const resolved = resolvePlaylistUrl(baseUrl, value);
     if (resolved && !list.includes(resolved)) {
       list.push(resolved);
+      return resolved;
     }
+    return resolved;
   };
 
   for (const line of lines) {
@@ -259,6 +336,19 @@ function parseHlsPlaylist(text, baseUrl) {
     if (line.startsWith("#")) {
       if (line.startsWith("#EXT-X-STREAM-INF:")) {
         expectVariant = true;
+        const attributes = parseAttributeList(line.slice("#EXT-X-STREAM-INF:".length));
+        const resolution = parseResolutionAttribute(attributes.RESOLUTION);
+        pendingVariant = {
+          url: "",
+          width: resolution.width,
+          height: resolution.height,
+          bandwidth: positiveNumber(attributes.BANDWIDTH || attributes["AVERAGE-BANDWIDTH"]),
+          averageBandwidth: positiveNumber(attributes["AVERAGE-BANDWIDTH"]),
+          name: attributes.NAME || "",
+          codecs: attributes.CODECS || "",
+          frameRate: positiveNumber(attributes["FRAME-RATE"]),
+          videoRange: attributes["VIDEO-RANGE"] || "",
+        };
       } else if (line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) {
         const uri = attributeUri(line);
         if (uri) {
@@ -284,8 +374,13 @@ function parseHlsPlaylist(text, baseUrl) {
     }
 
     if (expectVariant) {
+      const resolved = resolvePlaylistUrl(baseUrl, line);
       pushUnique(variants, line);
       pushUnique(streamVariants, line);
+      if (resolved && pendingVariant && !variantDetails.some((detail) => detail.url === resolved)) {
+        variantDetails.push({ ...pendingVariant, url: resolved });
+      }
+      pendingVariant = null;
       expectVariant = false;
     } else if (expectSegment) {
       pushUnique(segments, line);
@@ -304,6 +399,7 @@ function parseHlsPlaylist(text, baseUrl) {
     isLive: isMedia && !hasEndlist,
     variants,
     streamVariants,
+    variantDetails,
     segments,
   };
 }
@@ -492,6 +588,93 @@ function isChunkFileCandidate(item) {
  * Probes captured HLS candidates, verifies page-source playlists, and uses
  * parsed master/media playlists to drop variant playlists and segment files.
  */
+/**
+ * Keeps one variant per resolution and prefers the highest bitrate within a
+ * resolution (ShowMo's SelectVariant tie-break for a target height).
+ */
+function chooseResolutionVariants(details) {
+  const byResolution = new Map();
+  const chosen = [];
+  for (const detail of details || []) {
+    if (!detail || !isHttpUrl(detail.url)) {
+      continue;
+    }
+    const width = positiveNumber(detail.width);
+    const height = positiveNumber(detail.height);
+    const bandwidth = positiveNumber(detail.bandwidth || detail.averageBandwidth);
+    const name = typeof detail.name === "string" ? detail.name.trim() : "";
+    const candidate = { ...detail, width, height, bandwidth, name };
+    const key = height > 0
+      ? `h:${height}`
+      : width > 0
+        ? `w:${width}`
+        : name
+          ? `n:${name.toLowerCase()}`
+          : `u:${candidate.url}`;
+    const existingIndex = byResolution.get(key);
+    if (existingIndex === undefined) {
+      byResolution.set(key, chosen.length);
+      chosen.push(candidate);
+    } else if (bandwidth > (chosen[existingIndex].bandwidth || 0)) {
+      chosen[existingIndex] = candidate;
+    }
+  }
+  return chosen;
+}
+
+function sortVariantsByResolution(details) {
+  return [...details].sort((a, b) => {
+    const heightDiff = (b.height || 0) - (a.height || 0);
+    if (heightDiff !== 0) {
+      return heightDiff;
+    }
+    return (b.bandwidth || 0) - (a.bandwidth || 0);
+  });
+}
+
+function mergeDuplicateItems(items) {
+  const byUrl = new Map();
+  const result = [];
+  for (const item of items) {
+    const existing = byUrl.get(item.url);
+    if (!existing) {
+      byUrl.set(item.url, item);
+      result.push(item);
+      continue;
+    }
+    for (const origin of item.from || []) {
+      if (!existing.from.includes(origin)) {
+        existing.from.push(origin);
+      }
+    }
+    for (const field of [
+      "title", "poster", "durationSeconds", "width", "height", "bandwidth", "name",
+      "contentType", "sizeBytes", "resourceType", "httpStatus", "initiatorType",
+      "referer", "origin", "userAgent", "authorization", "cookie", "siteId", "siteName",
+      "resolutionLabel",
+    ]) {
+      if (!existing[field] && item[field]) {
+        existing[field] = item[field];
+      }
+    }
+    if (item.wholeFile) {
+      existing.wholeFile = true;
+    }
+    if (item.isLive) {
+      existing.isLive = true;
+    }
+    if (item.headers && typeof item.headers === "object") {
+      existing.headers = { ...(item.headers || {}), ...(existing.headers || {}) };
+    }
+    if (item.playlistType === "master" && existing.playlistType !== "master") {
+      existing.playlistType = "master";
+    } else if (item.playlistType === "media" && !existing.playlistType) {
+      existing.playlistType = "media";
+    }
+  }
+  return result;
+}
+
 async function enrichHlsCandidates(items) {
   const hls = items.filter((item) => item.kind === "hls");
   if (hls.length === 0) {
@@ -511,7 +694,6 @@ async function enrichHlsCandidates(items) {
   const removed = new Set();
   const variantOwners = new Map();
   const masterVariants = new Map();
-  const probedMedia = new Map();
   const segmentKeys = new Set();
   const segmentHosts = new Set();
   const segmentDirs = new Set();
@@ -546,25 +728,28 @@ async function enrichHlsCandidates(items) {
     // Master playlists have no media markers, so never clear a LIVE flag the
     // site resolver already supplied until a variant proves VOD.
     item.isLive = Boolean(info.isLive) || (info.isMaster && Boolean(item.isLive));
-    if (info.isMedia) {
-      probedMedia.set(item.url, info);
-    }
 
     if (info.isMaster) {
       const masterKey = pathKeyOf(item.url);
-      const orderedVariants = [];
-      for (const variant of [...info.streamVariants, ...info.variants]) {
-        if (variant === item.url || orderedVariants.includes(variant)) {
+      // Captured variant/rendition playlists are represented by the master.
+      for (const variant of info.variants || []) {
+        if (variant === item.url) {
           continue;
         }
-        orderedVariants.push(variant);
         variantOwners.set(variant, item);
         const variantKey = pathKeyOf(variant);
         if (variantKey !== masterKey) {
           variantOwners.set(variantKey, item);
         }
       }
-      masterVariants.set(item, orderedVariants);
+      let details = Array.isArray(info.variantDetails) ? info.variantDetails : [];
+      if (details.length === 0 && Array.isArray(info.streamVariants)) {
+        details = info.streamVariants.map((url) => ({ url, width: 0, height: 0, bandwidth: 0, name: "" }));
+      }
+      details = details.filter((detail) => detail && detail.url && detail.url !== item.url);
+      if (details.length > 0) {
+        masterVariants.set(item, details);
+      }
     }
 
     recordSegments(info);
@@ -587,30 +772,32 @@ async function enrichHlsCandidates(items) {
     }
   }
 
-  // A master playlist alone does not say whether its stream is live or where
-  // its segments live. Probe one variant that was not already captured (ShowMo
-  // parses the selected variant the same way) to find out.
+  // A master playlist alone does not say whether its stream is live, whether
+  // each variant is playable, or where its segments live. Probe every variant
+  // that was not already captured (ShowMo probes the selected variant too).
   const extraTargets = [];
-  for (const [master, variants] of masterVariants) {
+  const extraProbeByUrl = new Map();
+  for (const [master, details] of masterVariants) {
     if (removed.has(master.url)) {
       continue;
     }
-    const observed = variants.map((variant) => probedMedia.get(variant)).find(Boolean);
-    if (observed) {
-      if (observed.isLive) {
-        master.isLive = true;
+    for (const detail of details) {
+      const existing = probeByUrl.get(detail.url) || extraProbeByUrl.get(detail.url);
+      if (existing) {
+        if (existing.status === "ok" && existing.info && existing.info.isLive) {
+          master.isLive = true;
+        }
+        continue;
       }
-      continue;
-    }
-    const variant = variants.find((url) => !probeByUrl.has(url));
-    if (variant) {
-      extraTargets.push({ master, variant });
+      if (extraTargets.length < MAX_EXTRA_VARIANT_PROBES) {
+        extraTargets.push({ master, variant: detail.url });
+      }
     }
   }
-  const limitedTargets = extraTargets.slice(0, MAX_EXTRA_VARIANT_PROBES);
-  const extraProbes = await Promise.all(limitedTargets.map((target) => probeHlsPlaylist(target.variant)));
-  limitedTargets.forEach((target, index) => {
+  const extraProbes = await Promise.all(extraTargets.map((target) => probeHlsPlaylist(target.variant)));
+  extraTargets.forEach((target, index) => {
     const probe = extraProbes[index];
+    extraProbeByUrl.set(target.variant, probe);
     if (!probe || probe.status !== "ok") {
       return;
     }
@@ -620,7 +807,70 @@ async function enrichHlsCandidates(items) {
     recordSegments(probe.info);
   });
 
-  const retainedHls = hls.filter((item) => !removed.has(item.url));
+  // Expand each master playlist into one playable stream per resolution.
+  const output = [];
+  for (const item of items) {
+    if (removed.has(item.url)) {
+      continue;
+    }
+    if (item.playlistType !== "master") {
+      const owner = variantOwners.get(item.url) || variantOwners.get(pathKeyOf(item.url));
+      if (owner && owner !== item) {
+        // Captured variant of a master; the expanded master emits it instead.
+        continue;
+      }
+    }
+    if (item.kind === "hls" && item.playlistType === "master" && masterVariants.has(item)) {
+      const chosen = sortVariantsByResolution(chooseResolutionVariants(masterVariants.get(item)));
+      const isClearlyBroken = (probe) => Boolean(probe) && (
+        probe.status === "invalid" ||
+        probe.status === "not-playlist" ||
+        (probe.status === "http-error" && [404, 410].includes(probe.code))
+      );
+      const verified = chosen.filter((detail) => {
+        const probe = probeByUrl.get(detail.url) || extraProbeByUrl.get(detail.url);
+        return !isClearlyBroken(probe);
+      });
+      const picked = verified.length > 0 ? verified : chosen;
+      if (picked.length === 0) {
+        output.push(item);
+        continue;
+      }
+      picked.forEach((detail, index) => {
+        const variantProbe = probeByUrl.get(detail.url) || extraProbeByUrl.get(detail.url);
+        removed.delete(detail.url);
+        const variant = {
+          ...item,
+          url: detail.url,
+          width: positiveNumber(detail.width),
+          height: positiveNumber(detail.height),
+          bandwidth: positiveNumber(detail.bandwidth || detail.averageBandwidth),
+          name: typeof detail.name === "string" ? detail.name : "",
+          playlistType: "variant",
+          isLive: variantProbe && variantProbe.status === "ok"
+            ? (Boolean(variantProbe.info.isLive) || Boolean(item.isLive))
+            : Boolean(item.isLive),
+          firstSeen: item.firstSeen + (index + 1) / 1000,
+        };
+        const label = resolutionLabelFor(variant);
+        if (label) {
+          variant.resolutionLabel = label;
+          const baseTitle = typeof item.title === "string" ? item.title.trim() : "";
+          if (baseTitle && !baseTitle.includes(label)) {
+            variant.title = cleanTitle(`${baseTitle} · ${label}`);
+          } else {
+            variant.title = baseTitle || label;
+          }
+        }
+        output.push(variant);
+      });
+      continue;
+    }
+    output.push(item);
+  }
+
+  const deduped = mergeDuplicateItems(output);
+  const retainedHls = deduped.filter((item) => item.kind === "hls" && !removed.has(item.url));
   const playlistHosts = new Set();
   const playlistDirs = new Set();
   for (const item of retainedHls) {
@@ -633,7 +883,7 @@ async function enrichHlsCandidates(items) {
     }
   }
 
-  for (const item of items) {
+  for (const item of deduped) {
     if (item.kind !== "file" || removed.has(item.url) || hasWholeFileEvidence(item)) {
       continue;
     }
@@ -672,7 +922,10 @@ async function enrichHlsCandidates(items) {
   }
 
   const kindRank = { hls: 0, dash: 1, file: 2, auto: 3 };
-  const result = items
+  const playlistRank = (item) => (
+    item.playlistType === "master" ? 0 : item.playlistType === "media" || item.playlistType === "variant" ? 1 : 2
+  );
+  const result = deduped
     .filter((item) => !removed.has(item.url))
     .sort((a, b) => {
       const rank = (kindRank[a.kind] ?? 9) - (kindRank[b.kind] ?? 9);
@@ -680,7 +933,6 @@ async function enrichHlsCandidates(items) {
         return rank;
       }
       if (a.kind === "hls") {
-        const playlistRank = (item) => (item.playlistType === "master" ? 0 : item.playlistType === "media" ? 1 : 2);
         const diff = playlistRank(a) - playlistRank(b);
         if (diff !== 0) {
           return diff;
@@ -882,9 +1134,10 @@ function pruneHlsVariants(items) {
 
   const removed = new Set();
   for (const ancestor of hls) {
-    // A parsed master already pruned its exact variants; don't apply the
-    // directory heuristic to it and risk hiding an unrelated stream.
-    if (ancestor.playlistType === "master") {
+    // Parsed masters and per-resolution variants were already resolved
+    // explicitly; don't apply the directory heuristic to them and risk hiding
+    // a real resolution stream.
+    if (ancestor.playlistType === "master" || ancestor.playlistType === "variant") {
       continue;
     }
     const ancestorDir = directoryOf(ancestor.url);
@@ -892,7 +1145,7 @@ function pruneHlsVariants(items) {
       continue;
     }
     for (const descendant of hls) {
-      if (descendant === ancestor) {
+      if (descendant === ancestor || descendant.playlistType === "master" || descendant.playlistType === "variant") {
         continue;
       }
       const descendantDir = directoryOf(descendant.url);
@@ -925,9 +1178,13 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
   const pageTitle = cleanTitle((scan && scan.title) || (tab && tab.title) || "");
   const siteResult = siteResolution && siteResolution.result ? siteResolution.result : null;
   const siteRoom = siteResolution && siteResolution.room ? siteResolution.room : null;
-  const resolvedStream = siteResult && siteResult.status === "resolved" ? siteResult.stream : null;
+  const resolvedStreams = siteResult && siteResult.status === "resolved"
+    ? (Array.isArray(siteResult.streams) && siteResult.streams.length > 0
+      ? siteResult.streams
+      : siteResult.stream ? [siteResult.stream] : [])
+    : [];
   // A resolver-backed room is authoritative, just like ShowMo: only its
-  // canonical stream is offered. When the site explicitly says the room is
+  // canonical stream(s) are offered. When the site explicitly says the room is
   // offline/private, unrelated preview streams on the page are hidden instead
   // of being offered as if they belonged to the room. Inconclusive resolver
   // results (not-found/unavailable/error) keep streams captured from the tab
@@ -935,7 +1192,7 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
   const suppressGenericCandidates = Boolean(siteResult && [
     "offline", "private",
   ].includes(siteResult.status));
-  const authoritativeSite = Boolean(resolvedStream) || suppressGenericCandidates;
+  const authoritativeSite = resolvedStreams.length > 0 || suppressGenericCandidates;
 
   function addSupported(raw) {
     if (!raw || typeof raw.url !== "string") {
@@ -993,6 +1250,8 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
         initiatorType: "",
         wholeFile: false,
         isLive: false,
+        bandwidth: 0,
+        name: "",
         siteId: "",
         siteName: "",
         from: [],
@@ -1024,9 +1283,17 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
     if (raw.durationSeconds > 0 && !item.durationSeconds) {
       item.durationSeconds = raw.durationSeconds;
     }
-    if (raw.width > 0 && raw.height > 0 && !item.width) {
+    if (raw.width > 0 && !item.width) {
       item.width = raw.width;
+    }
+    if (raw.height > 0 && !item.height) {
       item.height = raw.height;
+    }
+    if (raw.bandwidth > 0 && !item.bandwidth) {
+      item.bandwidth = raw.bandwidth;
+    }
+    if (typeof raw.name === "string" && raw.name && !item.name) {
+      item.name = raw.name;
     }
     for (const field of [
       "contentType", "sizeBytes", "resourceType", "httpStatus", "initiatorType",
@@ -1058,22 +1325,31 @@ function mergeCandidates(tab, networkCandidates, scan, siteResolution = null) {
     return item;
   }
 
-  // 0. Canonical stream from the site's own room resolver (ShowMo parity).
-  if (resolvedStream) {
+  // 0. Canonical stream(s) from the site's own room resolver (ShowMo parity).
+  if (resolvedStreams.length > 0) {
     const siteName = siteRoom && siteRoom.siteName ? siteRoom.siteName : "";
     const roomName = siteRoom && siteRoom.name ? siteRoom.name : "";
-    addSupported({
-      url: resolvedStream.url,
-      kind: resolvedStream.kind || "hls",
-      from: "site",
-      title: resolvedStream.title || (siteName && roomName ? `${siteName} - ${roomName}` : siteName),
-      poster: resolvedStream.poster || null,
-      isLive: resolvedStream.isLive !== false,
-      referer: resolvedStream.referer || (siteRoom && siteRoom.url) || "",
-      headers: resolvedStream.headers || {},
-      siteId: siteRoom ? siteRoom.siteId : "",
-      siteName,
-    });
+    for (const stream of resolvedStreams) {
+      if (!stream || typeof stream !== "object") {
+        continue;
+      }
+      addSupported({
+        url: stream.url,
+        kind: stream.kind || "hls",
+        from: "site",
+        title: stream.title || (siteName && roomName ? `${siteName} - ${roomName}` : siteName),
+        poster: stream.poster || null,
+        isLive: stream.isLive !== false,
+        referer: stream.referer || (siteRoom && siteRoom.url) || "",
+        headers: stream.headers || {},
+        siteId: siteRoom ? siteRoom.siteId : "",
+        siteName,
+        width: stream.width,
+        height: stream.height,
+        bandwidth: stream.bandwidth,
+        name: stream.name,
+      });
+    }
   }
 
   if (authoritativeSite) {
@@ -1355,6 +1631,7 @@ async function buildPayload(item, tab) {
     authorization: item.authorization || undefined,
     poster: item.poster || undefined,
     durationSeconds: item.durationSeconds > 0 ? item.durationSeconds : undefined,
+    isLive: Boolean(item.isLive),
     autoplay: true,
   };
 
@@ -1547,6 +1824,8 @@ function renderVideoCard(item) {
   }
   if (item.width > 0 && item.height > 0) {
     meta.append(el("span", "meta-tag", `${item.width}×${item.height}`));
+  } else if (item.resolutionLabel) {
+    meta.append(el("span", "meta-tag", item.resolutionLabel));
   }
   const size = formatBytes(item.sizeBytes);
   if (size) {

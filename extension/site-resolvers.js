@@ -430,22 +430,146 @@
     return null;
   }
 
+  function toDimension(value) {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? Math.round(number) : 0;
+  }
+
+  function formatResolutionLabel(variant) {
+    const height = toDimension(variant && variant.height);
+    if (height > 0) {
+      return `${height}p`;
+    }
+    const name = variant && typeof variant.name === "string" ? variant.name.trim() : "";
+    if (name) {
+      return name;
+    }
+    const bandwidth = Number(variant && variant.bandwidth);
+    if (Number.isFinite(bandwidth) && bandwidth > 0) {
+      return `${Math.round(bandwidth / 1000)} kbps`;
+    }
+    return "";
+  }
+
+  function titleWithResolution(baseTitle, variant) {
+    const title = typeof baseTitle === "string" ? baseTitle : "";
+    const label = formatResolutionLabel(variant);
+    if (!label) {
+      return title;
+    }
+    if (!title) {
+      return label;
+    }
+    return title.includes(label) ? title : `${title} · ${label}`;
+  }
+
+  /**
+   * Keeps one stream per resolution, preferring the highest bitrate for a
+   * resolution (the same tie-break as ShowMo's SelectVariant for a height).
+   */
+  function dedupeResolutionVariants(variants) {
+    const byResolution = new Map();
+    const ordered = [];
+    for (const variant of variants || []) {
+      if (!variant || !isHttpUrl(variant.url)) {
+        continue;
+      }
+      const url = variant.url.trim();
+      const width = toDimension(variant.width);
+      const height = toDimension(variant.height);
+      const bandwidth = Number.isFinite(Number(variant.bandwidth)) && Number(variant.bandwidth) > 0
+        ? Math.round(Number(variant.bandwidth))
+        : 0;
+      const name = typeof variant.name === "string" ? variant.name.trim() : "";
+      const key = height > 0
+        ? `h:${height}`
+        : width > 0
+          ? `w:${width}`
+          : name
+            ? `n:${name.toLowerCase()}`
+            : `u:${url}`;
+      const candidate = { ...variant, url, width, height, bandwidth, name };
+      const existing = byResolution.get(key);
+      if (!existing) {
+        byResolution.set(key, candidate);
+        ordered.push(candidate);
+        continue;
+      }
+      if (bandwidth > existing.bandwidth) {
+        const index = ordered.indexOf(existing);
+        if (index >= 0) {
+          ordered[index] = candidate;
+        }
+        byResolution.set(key, candidate);
+      }
+    }
+    ordered.sort((a, b) => {
+      const heightDiff = b.height - a.height;
+      if (heightDiff !== 0) {
+        return heightDiff;
+      }
+      const bandwidthDiff = b.bandwidth - a.bandwidth;
+      return bandwidthDiff !== 0 ? bandwidthDiff : 0;
+    });
+    return ordered;
+  }
+
+  function buildResolvedStream(url, room, options = {}) {
+    const width = toDimension(options.width);
+    const height = toDimension(options.height);
+    const bandwidth = Number.isFinite(Number(options.bandwidth)) && Number(options.bandwidth) > 0
+      ? Math.round(Number(options.bandwidth))
+      : 0;
+    const baseTitle = options.baseTitle !== undefined
+      ? options.baseTitle
+      : (options.title || room.name || "");
+    const stream = {
+      url: url.trim(),
+      kind: "hls",
+      title: titleWithResolution(baseTitle, { width, height, bandwidth, name: options.name }),
+      poster: options.poster || "",
+      isLive: options.isLive !== false,
+      referer: options.referer || room.url || "",
+      headers: options.headers || {},
+    };
+    if (width > 0) {
+      stream.width = width;
+    }
+    if (height > 0) {
+      stream.height = height;
+    }
+    if (bandwidth > 0) {
+      stream.bandwidth = bandwidth;
+    }
+    if (typeof options.name === "string" && options.name.trim()) {
+      stream.name = options.name.trim();
+    }
+    return stream;
+  }
+
   function makeResolved(url, room, options = {}) {
     if (!isHttpUrl(url)) {
       return { status: "error", detail: "The site did not return a playable HLS stream URL." };
     }
-    return {
-      status: "resolved",
-      stream: {
-        url: url.trim(),
-        kind: "hls",
-        title: options.title || room.name || "",
-        poster: options.poster || "",
-        isLive: options.isLive !== false,
-        referer: options.referer || room.url || "",
-        headers: options.headers || {},
-      },
-    };
+    const stream = buildResolvedStream(url, room, options);
+    return { status: "resolved", stream, streams: [stream] };
+  }
+
+  function makeResolvedVariants(variants, room, options = {}) {
+    const ordered = dedupeResolutionVariants(variants);
+    if (ordered.length === 0) {
+      return { status: "error", detail: "The site did not return a playable HLS stream URL." };
+    }
+    const baseTitle = options.title || room.name || "";
+    const streams = ordered.map((variant) => buildResolvedStream(variant.url, room, {
+      ...options,
+      baseTitle,
+      width: variant.width,
+      height: variant.height,
+      bandwidth: variant.bandwidth,
+      name: variant.name,
+    }));
+    return { status: "resolved", stream: streams[0], streams };
   }
 
   async function request(url, options = {}) {
@@ -746,13 +870,23 @@
     }
 
     const streams = data && Array.isArray(data.streams) ? data.streams : [];
+    const variants = [];
     for (const stream of streams) {
       if (!stream || typeof stream !== "object") {
         continue;
       }
       if (stream.streamType === "video2D" && stream.status === "online" && isHttpUrl(stream.url)) {
-        return makeResolved(stream.url, room);
+        variants.push({
+          url: stream.url,
+          width: toDimension(stream.width ?? stream.videoWidth),
+          height: toDimension(stream.height ?? stream.videoHeight),
+          bandwidth: Number(stream.bandwidth) || 0,
+          name: typeof stream.name === "string" ? stream.name : "",
+        });
       }
+    }
+    if (variants.length > 0) {
+      return makeResolvedVariants(variants, room);
     }
     if (broadcastStatus === "public") {
       return { status: "offline", detail: "Dreamcam reports this room is online but has no public video stream." };
@@ -801,6 +935,7 @@
       return { status: "unavailable", detail: "Flirt4Free did not return a stream for this room." };
     }
     const hls = data && data.data && Array.isArray(data.data.hls) ? data.data.hls : [];
+    const variants = [];
     for (const entry of hls) {
       if (!entry || typeof entry.url !== "string") {
         continue;
@@ -814,9 +949,24 @@
       } else if (url.startsWith("/")) {
         url = "https://www.flirt4free.com" + url;
       }
-      if (isHttpUrl(url)) {
-        return makeResolved(url, room);
+      if (!isHttpUrl(url)) {
+        continue;
       }
+      const quality = typeof entry.quality === "string" ? entry.quality.trim() : "";
+      let height = toDimension(entry.height ?? entry.videoHeight);
+      if (!height && /^(\d{3,4})p$/i.test(quality)) {
+        height = Number(quality.slice(0, -1));
+      }
+      variants.push({
+        url,
+        width: toDimension(entry.width ?? entry.videoWidth),
+        height,
+        bandwidth: Number(entry.bandwidth) || 0,
+        name: quality || (typeof entry.name === "string" ? entry.name : ""),
+      });
+    }
+    if (variants.length > 0) {
+      return makeResolvedVariants(variants, room);
     }
     return { status: "unavailable", detail: "Flirt4Free did not return a playable HLS stream for this room." };
   }
@@ -839,7 +989,7 @@
       return { status: "error", detail: "Streamate did not return stream data for this room." };
     }
 
-    let best = null;
+    const variants = [];
     for (const encoding of hls.encodings) {
       if (!encoding || typeof encoding !== "object") {
         continue;
@@ -848,18 +998,19 @@
       if (!isHttpUrl(location)) {
         continue;
       }
-      const bandwidth = Number(encoding.bandwidth) || 0;
-      const height = Number(encoding.videoHeight) || 0;
-      // Match ShowMo's Auto quality choice: highest resolution first, then
-      // highest bitrate.
-      if (!best || height > best.height || (height === best.height && bandwidth > best.bandwidth)) {
-        best = { url: location, bandwidth, height };
-      }
+      variants.push({
+        url: location,
+        width: toDimension(encoding.videoWidth),
+        height: toDimension(encoding.videoHeight),
+        bandwidth: Number(encoding.bandwidth) || 0,
+      });
     }
-    if (!best) {
+    if (variants.length === 0) {
       return { status: "offline", detail: "Streamate did not return a live HLS stream for this room." };
     }
-    return makeResolved(best.url, room);
+    // Streamate returns one HLS location per encoding instead of a master
+    // playlist, so expose each distinct resolution as its own stream.
+    return makeResolvedVariants(variants, room);
   }
 
   async function resolveXLoveCam(room) {
@@ -1268,7 +1419,8 @@
       const json = JSON.parse(response);
       const playlists =
         json && json.arguments && Array.isArray(json.arguments.playlists) ? json.arguments.playlists : [];
-      let fallbackUrl = "";
+      let masterUrl = "";
+      const variants = [];
       for (const entry of playlists) {
         if (!entry || typeof entry !== "object") {
           continue;
@@ -1278,14 +1430,29 @@
           continue;
         }
         if (url.includes("master_playlist")) {
-          return makeResolved(url, room);
+          masterUrl = url;
+          break;
         }
-        if (!fallbackUrl) {
-          fallbackUrl = url;
+        const quality = typeof entry.quality === "string" ? entry.quality.trim() : "";
+        let height = toDimension(entry.height ?? entry.videoHeight);
+        if (!height && /^(\d{3,4})p$/i.test(quality)) {
+          height = Number(quality.slice(0, -1));
         }
+        variants.push({
+          url,
+          width: toDimension(entry.width ?? entry.videoWidth),
+          height,
+          bandwidth: Number(entry.bandwidth) || 0,
+          name: quality || (typeof entry.name === "string" ? entry.name : ""),
+        });
       }
-      if (fallbackUrl) {
-        return makeResolved(fallbackUrl, room);
+      if (masterUrl) {
+        // The standard master lists every available resolution; the generic
+        // master-playlist expansion turns it into one stream per resolution.
+        return makeResolved(masterUrl, room);
+      }
+      if (variants.length > 0) {
+        return makeResolvedVariants(variants, room);
       }
       return { status: "offline", detail: "FC2Live did not return a HLS playlist for this room." };
     } finally {
