@@ -34,6 +34,8 @@
     "scripting",
     "tabs",
     "storage",
+    "contextMenus",
+    "notifications",
     "activeTab"
   ],
   "host_permissions": [
@@ -42,6 +44,8 @@
   ],
   "background": {
     "scripts": [
+      "site-resolvers.js",
+      "sender.js",
       "background.js"
     ]
   }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace SideHos.Core.Proxy;
@@ -36,6 +37,118 @@ public static class DashManifestRewriter
         document.Declaration = null;
         return document.ToString(SaveOptions.DisableFormatting);
     }
+
+    /// <summary>
+    /// Keeps one video <c>Representation</c> per video <c>AdaptationSet</c> so
+    /// the stream matches the target display height: the smallest resolution
+    /// that is at least the target height, else the largest one. Higher
+    /// bandwidth breaks ties. Manifests without sized video representations are
+    /// returned unchanged.
+    /// </summary>
+    public static string SelectVideoHeight(string manifest, int targetHeight)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        if (targetHeight <= 0)
+        {
+            return manifest;
+        }
+
+        XDocument document;
+        try
+        {
+            document = XDocument.Parse(manifest.TrimStart('\uFEFF'), LoadOptions.PreserveWhitespace);
+        }
+        catch (XmlException)
+        {
+            return manifest;
+        }
+
+        if (document.Root is null)
+        {
+            return manifest;
+        }
+
+        var changed = false;
+        foreach (var adaptation in document.Root.Descendants().Where(element => NameIs(element, "AdaptationSet")))
+        {
+            if (!IsVideoAdaptationSet(adaptation))
+            {
+                continue;
+            }
+
+            var representations = adaptation.Elements().Where(element => NameIs(element, "Representation")).ToList();
+            if (representations.Count < 2)
+            {
+                continue;
+            }
+
+            var sized = representations
+                .Select(element => new RepresentationSize(
+                    element,
+                    ParseUInt(element.Attribute("height")?.Value),
+                    ParseULong(element.Attribute("bandwidth")?.Value)))
+                .Where(item => item.Height > 0)
+                .ToList();
+            if (sized.Count < 2)
+            {
+                continue;
+            }
+
+            var target = (uint)targetHeight;
+            var selected = sized
+                .Where(item => item.Height >= target)
+                .OrderBy(item => item.Height)
+                .ThenByDescending(item => item.Bandwidth)
+                .FirstOrDefault() ??
+                sized
+                    .OrderByDescending(item => item.Height)
+                    .ThenByDescending(item => item.Bandwidth)
+                    .First();
+
+            foreach (var item in sized)
+            {
+                if (!ReferenceEquals(item, selected))
+                {
+                    item.Element.Remove();
+                    changed = true;
+                }
+            }
+        }
+
+        if (!changed)
+        {
+            return manifest;
+        }
+
+        document.Declaration = null;
+        return document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static bool IsVideoAdaptationSet(XElement adaptation)
+    {
+        var mimeType = adaptation.Attribute("mimeType")?.Value ?? string.Empty;
+        if (mimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var contentType = adaptation.Attribute("contentType")?.Value ?? string.Empty;
+        return contentType.Equals("video", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static uint ParseUInt(string? value)
+    {
+        uint.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed);
+        return parsed;
+    }
+
+    private static ulong ParseULong(string? value)
+    {
+        ulong.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed);
+        return parsed;
+    }
+
+    private sealed record RepresentationSize(XElement Element, uint Height, ulong Bandwidth);
 
     private static void ProcessElement(XElement element, Uri inheritedBase, Func<Uri, string> mapUri)
     {

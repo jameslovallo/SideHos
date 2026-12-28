@@ -32,6 +32,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     private bool _started;
     private bool _disposed;
     private bool _isSeeking;
+    private bool _pausedForTray;
     private bool _isPlaying;
     private bool _isPaused;
     private bool _isBuffering;
@@ -299,6 +300,20 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Sets the height in physical pixels of the sidebar video surface so adaptive
+    /// HLS/DASH streams can pick the resolution that fits the panel.
+    /// </summary>
+    public void SetTargetHeight(int heightPixels)
+    {
+        if (_disposed || heightPixels <= 0)
+        {
+            return;
+        }
+
+        _session.TargetHeight = heightPixels;
+    }
+
     /// <summary>Called by the video card once its native video surface is attached.</summary>
     public void AttachView()
     {
@@ -329,6 +344,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
             return;
         }
 
+        _pausedForTray = false;
         try
         {
             if (HasError || IsEnded)
@@ -354,6 +370,56 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             SetError($"Playback could not be controlled. {ex.Message}");
+        }
+    }
+
+    /// <summary>Pauses a playing video when the panel hides to the tray so it can resume on restore.</summary>
+    public void PauseForTray()
+    {
+        if (_disposed || _pausedForTray || HasError || IsEnded || IsPaused)
+        {
+            return;
+        }
+
+        if (!IsPlaying && !IsBuffering && !IsStarting)
+        {
+            return;
+        }
+
+        _pausedForTray = true;
+        try
+        {
+            _player.SetPause(true);
+        }
+        catch (Exception)
+        {
+            _pausedForTray = false;
+        }
+    }
+
+    /// <summary>Resumes a video that was paused by <see cref="PauseForTray"/> when the panel returns.</summary>
+    public void ResumeFromTray()
+    {
+        if (_disposed || !_pausedForTray)
+        {
+            return;
+        }
+
+        _pausedForTray = false;
+        if (!IsPaused && !IsPlaybackActive)
+        {
+            return;
+        }
+
+        try
+        {
+            // Do not raise PlaybackRequested here; resuming several videos must
+            // not make the pause-others coordination pause each other.
+            _player.SetPause(false);
+        }
+        catch (Exception ex)
+        {
+            SetError($"Playback could not be resumed. {ex.Message}");
         }
     }
 
@@ -400,6 +466,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         }
 
         _started = true;
+        _pausedForTray = false;
         HasError = false;
         ErrorMessage = string.Empty;
         IsEnded = false;
@@ -467,6 +534,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     private void SetError(string message)
     {
         _started = false;
+        _pausedForTray = false;
         IsStarting = false;
         IsBuffering = false;
         IsPlaying = false;
@@ -581,6 +649,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         IsPlaying = false;
         IsPaused = false;
         _started = false;
+        _pausedForTray = false;
         UpdateStatusText();
         OnPropertyChanged(nameof(CanSeek));
     });
@@ -591,6 +660,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         IsBuffering = false;
         IsPlaying = false;
         IsPaused = false;
+        _pausedForTray = false;
         IsEnded = true;
         SetPositionFromPlayer(_durationSeconds);
         UpdateStatusText();

@@ -56,6 +56,7 @@ public sealed class LocalApiServer : IDisposable
         StreamSessionRegistry registry,
         Func<AddVideosRequest, Task<AddVideosResponse>> addVideos,
         Func<IReadOnlyList<VideoInfoDto>> getVideos,
+        Func<PanelSizeDto>? getPanelSize = null,
         int startPort = DefaultPort,
         int attempts = PortAttempts,
         CancellationToken cancellationToken = default)
@@ -67,7 +68,7 @@ public sealed class LocalApiServer : IDisposable
             var port = startPort + offset;
             try
             {
-                return await StartOnPortAsync(port, registry, addVideos, getVideos, cancellationToken)
+                return await StartOnPortAsync(port, registry, addVideos, getVideos, getPanelSize, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (IOException ex)
@@ -87,6 +88,7 @@ public sealed class LocalApiServer : IDisposable
         StreamSessionRegistry registry,
         Func<AddVideosRequest, Task<AddVideosResponse>> addVideos,
         Func<IReadOnlyList<VideoInfoDto>> getVideos,
+        Func<PanelSizeDto>? getPanelSize,
         CancellationToken cancellationToken)
     {
         var proxyHolder = new ProxyHolder();
@@ -129,6 +131,9 @@ public sealed class LocalApiServer : IDisposable
 
         app.MapGet("/api/videos", () =>
             Results.Json(getVideos(), JsonOptions));
+
+        app.MapGet("/api/panel-size", () =>
+            Results.Json(getPanelSize?.Invoke() ?? new PanelSizeDto(), JsonOptions));
 
         app.MapPost("/api/videos", async (HttpContext context) =>
         {

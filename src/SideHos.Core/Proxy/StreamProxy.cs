@@ -134,7 +134,7 @@ public sealed class StreamProxy : IDisposable
                 continue;
             }
 
-            return await BuildResponseAsync(response, currentUri, currentMethod, session.Token, cancellationToken)
+            return await BuildResponseAsync(response, currentUri, currentMethod, session, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -173,9 +173,10 @@ public sealed class StreamProxy : IDisposable
         HttpResponseMessage response,
         Uri requestedUri,
         HttpMethod method,
-        string token,
+        StreamSession session,
         CancellationToken cancellationToken)
     {
+        var token = session.Token;
         var status = (int)response.StatusCode;
         var finalUri = response.RequestMessage?.RequestUri ?? requestedUri;
         var originalContentType = response.Content.Headers.ContentType?.ToString();
@@ -197,6 +198,13 @@ public sealed class StreamProxy : IDisposable
             var text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
             if (text.Contains("#EXTM3U", StringComparison.Ordinal))
             {
+                if (session.TargetHeight > 0)
+                {
+                    // Pick the variant that matches the sidebar's video height
+                    // instead of letting the player take the largest variant.
+                    text = HlsPlaylistRewriter.SelectVariantForHeight(text, session.TargetHeight);
+                }
+
                 var rewritten = HlsPlaylistRewriter.Rewrite(text, finalUri, uri => _urlBuilder.Build(token, uri));
                 return ProxyResponse.FromBytes(
                     status,
@@ -223,6 +231,11 @@ public sealed class StreamProxy : IDisposable
             var text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
             try
             {
+                if (session.TargetHeight > 0)
+                {
+                    text = DashManifestRewriter.SelectVideoHeight(text, session.TargetHeight);
+                }
+
                 var rewritten = DashManifestRewriter.Rewrite(text, finalUri, uri => _urlBuilder.Build(token, uri));
                 return ProxyResponse.FromBytes(
                     status,

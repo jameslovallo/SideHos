@@ -14,5 +14,12 @@ public sealed class StreamSession
     public required IReadOnlyDictionary<string, string> UpstreamHeaders { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
 
+    /// <summary>
+    /// Height in physical pixels of the sidebar video surface. When positive,
+    /// adaptive HLS/DASH manifests are reduced to the resolution that fits the
+    /// sidebar. Zero keeps the manifest's own default selection.
+    /// </summary>
+    public int TargetHeight { get; set; }
+
     public Uri Url => Request.Url;
 }

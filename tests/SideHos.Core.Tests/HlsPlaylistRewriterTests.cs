@@ -214,6 +214,117 @@ public sealed class HlsPlaylistRewriterTests
             result);
     }
 
+
+    [Fact]
+    public void SelectVariantForHeight_PicksSmallestVariantAtOrAboveTarget()
+    {
+        var playlist = string.Join("\n",
+        [
+            "#EXTM3U",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",URI=\"audio/en.m3u8\"",
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360",
+            "360p/index.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720",
+            "720p/index.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080",
+            "1080p/index.m3u8",
+            "",
+        ]);
+
+        var result = HlsPlaylistRewriter.SelectVariantForHeight(playlist, 220);
+
+        Assert.Contains("360p/index.m3u8", result);
+        Assert.DoesNotContain("720p/index.m3u8", result);
+        Assert.DoesNotContain("1080p/index.m3u8", result);
+        Assert.Contains("#EXT-X-MEDIA:TYPE=AUDIO", result);
+        Assert.EndsWith("\n", result);
+    }
+
+    [Fact]
+    public void SelectVariantForHeight_BelowAllPicksSmallest_AboveAllPicksLargest()
+    {
+        var playlist = string.Join("\n",
+        [
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080",
+            "1080p.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360",
+            "360p.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=426x240",
+            "240p.m3u8",
+            "",
+        ]);
+
+        var tiny = HlsPlaylistRewriter.SelectVariantForHeight(playlist, 100);
+        Assert.Contains("240p.m3u8", tiny);
+        Assert.DoesNotContain("360p.m3u8", tiny);
+        Assert.DoesNotContain("1080p.m3u8", tiny);
+
+        var huge = HlsPlaylistRewriter.SelectVariantForHeight(playlist, 2160);
+        Assert.Contains("1080p.m3u8", huge);
+        Assert.DoesNotContain("360p.m3u8", huge);
+        Assert.DoesNotContain("240p.m3u8", huge);
+    }
+
+    [Fact]
+    public void SelectVariantForHeight_SameHeight_PicksHighestBandwidth()
+    {
+        var playlist = string.Join("\n",
+        [
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720",
+            "720p-low.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720",
+            "720p-high.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080",
+            "1080p.m3u8",
+            "",
+        ]);
+
+        var result = HlsPlaylistRewriter.SelectVariantForHeight(playlist, 720);
+
+        Assert.Contains("720p-high.m3u8", result);
+        Assert.DoesNotContain("720p-low.m3u8", result);
+        Assert.DoesNotContain("1080p.m3u8", result);
+    }
+
+    [Fact]
+    public void SelectVariantForHeight_MediaPlaylistUnknownTargetAndMissingResolution_AreUnchanged()
+    {
+        const string media = "#EXTM3U\n#EXTINF:4,\nseg.ts\n";
+        Assert.Same(media, HlsPlaylistRewriter.SelectVariantForHeight(media, 300));
+        Assert.Same(media, HlsPlaylistRewriter.SelectVariantForHeight(media, 0));
+
+        const string noResolution = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000\nb.m3u8\n";
+        Assert.Same(noResolution, HlsPlaylistRewriter.SelectVariantForHeight(noResolution, 300));
+    }
+
+    [Fact]
+    public void SelectVariantForHeight_CrlfMaster_KeepsCrlfNewlines()
+    {
+        var playlist = string.Join("\r\n",
+        [
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360",
+            "360p/index.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720",
+            "720p/index.m3u8",
+            "",
+        ]);
+
+        var result = HlsPlaylistRewriter.SelectVariantForHeight(playlist, 220);
+
+        Assert.Contains("360p/index.m3u8", result);
+        Assert.DoesNotContain("720p/index.m3u8", result);
+        Assert.DoesNotContain("\n", result.Replace("\r\n", string.Empty, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SelectVariantForHeight_NullPlaylist_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => HlsPlaylistRewriter.SelectVariantForHeight(null!, 300));
+    }
+
     [Fact]
     public void Rewrite_NullArguments_Throw()
     {

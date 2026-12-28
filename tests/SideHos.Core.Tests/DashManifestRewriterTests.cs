@@ -216,6 +216,70 @@ public sealed class DashManifestRewriterTests
         Assert.Contains(ProxyPrefix + "https://edge.example.com/a.mpd", result);
     }
 
+
+    [Fact]
+    public void SelectVideoHeight_KeepsOnlyTheVideoRepresentationThatFits()
+    {
+        const string manifest = """
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011">
+              <Period>
+                <AdaptationSet mimeType="video/mp4">
+                  <Representation id="360" bandwidth="800000" width="640" height="360"/>
+                  <Representation id="720-low" bandwidth="1500000" width="1280" height="720"/>
+                  <Representation id="720-high" bandwidth="2500000" width="1280" height="720"/>
+                  <Representation id="1080" bandwidth="5000000" width="1920" height="1080"/>
+                </AdaptationSet>
+                <AdaptationSet mimeType="audio/mp4">
+                  <Representation id="audio" bandwidth="128000"/>
+                  <Representation id="audio2" bandwidth="64000"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+            """;
+
+        var result = DashManifestRewriter.SelectVideoHeight(manifest, 220);
+        var document = XDocument.Parse(result);
+        var ids = document.Descendants()
+            .Where(e => e.Name.LocalName == "Representation")
+            .Select(e => e.Attribute("id")!.Value)
+            .ToList();
+
+        Assert.Contains("360", ids);
+        Assert.DoesNotContain("720-low", ids);
+        Assert.DoesNotContain("720-high", ids);
+        Assert.DoesNotContain("1080", ids);
+        Assert.Contains("audio", ids);
+        Assert.Contains("audio2", ids);
+
+        var high = DashManifestRewriter.SelectVideoHeight(manifest, 720);
+        var highIds = XDocument.Parse(high).Descendants()
+            .Where(e => e.Name.LocalName == "Representation")
+            .Select(e => e.Attribute("id")!.Value)
+            .ToList();
+        Assert.Contains("720-high", highIds);
+        Assert.DoesNotContain("720-low", highIds);
+        Assert.DoesNotContain("1080", highIds);
+        Assert.DoesNotContain("360", highIds);
+    }
+
+    [Fact]
+    public void SelectVideoHeight_UnchangedWhenTargetUnknownInvalidOrNoSizedVideo()
+    {
+        const string manifest = """
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011">
+              <Period>
+                <AdaptationSet contentType="video">
+                  <Representation id="only" bandwidth="1000"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+            """;
+        Assert.Same(manifest, DashManifestRewriter.SelectVideoHeight(manifest, 0));
+        Assert.Same(manifest, DashManifestRewriter.SelectVideoHeight(manifest, 300));
+        Assert.Same("<MPD><unclosed>", DashManifestRewriter.SelectVideoHeight("<MPD><unclosed>", 300));
+        Assert.Throws<ArgumentNullException>(() => DashManifestRewriter.SelectVideoHeight(null!, 300));
+    }
+
     [Fact]
     public void Rewrite_NullArguments_Throw()
     {

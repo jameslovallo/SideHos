@@ -257,6 +257,54 @@ public sealed class StreamProxyTests
         Assert.Equal(broken, body);
     }
 
+
+    [Fact]
+    public async Task Fetch_MasterPlaylist_WithSidebarTarget_KeepsOnlyTheMatchingVariant()
+    {
+        const string playlist =
+            "#EXTM3U\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n" +
+            "360p/index.m3u8\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n" +
+            "720p/index.m3u8\n";
+        var handler = new StubHandler(_ => TextResponse(
+            HttpStatusCode.OK,
+            "application/vnd.apple.mpegurl",
+            playlist));
+        using var proxy = CreateProxy(handler);
+        var session = FullSession();
+        session.TargetHeight = 300;
+
+        using var response = await proxy.FetchAsync(session, session.Url, null, HttpMethod.Get, CancellationToken.None);
+        var body = await ReadTextAsync(response);
+
+        Assert.Equal(200, response.StatusCode);
+        Assert.Contains(ProxyUrl(session, "https://media.example.com/live/360p/index.m3u8"), body);
+        Assert.DoesNotContain("720p/index.m3u8", body);
+    }
+
+    [Fact]
+    public async Task Fetch_DashManifest_WithSidebarTarget_KeepsMatchingVideoRepresentation()
+    {
+        const string manifest =
+            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\"><Period>" +
+            "<AdaptationSet mimeType=\"video/mp4\">" +
+            "<Representation id=\"360\" bandwidth=\"800000\" height=\"360\"><BaseURL>360/</BaseURL></Representation>" +
+            "<Representation id=\"720\" bandwidth=\"2500000\" height=\"720\"><BaseURL>720/</BaseURL></Representation>" +
+            "</AdaptationSet></Period></MPD>";
+        var handler = new StubHandler(_ => TextResponse(HttpStatusCode.OK, "application/dash+xml", manifest));
+        using var proxy = CreateProxy(handler);
+        var session = FullSession("https://media.example.com/dash/manifest.mpd");
+        session.TargetHeight = 300;
+
+        using var response = await proxy.FetchAsync(session, session.Url, null, HttpMethod.Get, CancellationToken.None);
+        var body = await ReadTextAsync(response);
+
+        Assert.Equal(200, response.StatusCode);
+        Assert.Contains("id=\"360\"", body);
+        Assert.DoesNotContain("id=\"720\"", body);
+    }
+
     [Fact]
     public async Task Fetch_HlsAfterRedirect_RewritesRelativeUrlsAgainstFinalUri()
     {

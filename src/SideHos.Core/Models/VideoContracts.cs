@@ -65,6 +65,15 @@ public sealed record VideoInfoDto
     public string? Error { get; init; }
 }
 
+/// <summary>Sidebar video surface size, used by the extension to fit stream resolutions.</summary>
+public sealed record PanelSizeDto
+{
+    public int PanelWidthDip { get; init; }
+    public int VideoHeightDip { get; init; }
+    public int VideoHeightPixels { get; init; }
+    public double Scale { get; init; } = 1.0;
+}
+
 public sealed record HealthDto
 {
     public string App { get; init; } = "SideHos";

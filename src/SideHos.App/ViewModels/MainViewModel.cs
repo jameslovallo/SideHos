@@ -426,7 +426,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var server = await LocalApiServer.StartAsync(
                 _registry,
                 HandleExtensionAddAsync,
-                GetVideosOnUiThread).ConfigureAwait(true);
+                GetVideosOnUiThread,
+                GetPanelSizeOnUiThread).ConfigureAwait(true);
 
             if (_disposed)
             {
@@ -1071,6 +1072,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Pauses playing videos while the panel is hidden in the tray. Favorites
+    /// polling and recording are separate and keep running without interruption.
+    /// </summary>
+    public void PausePlaybackForTray()
+    {
+        foreach (var item in Videos.ToList())
+        {
+            item.PauseForTray();
+        }
+    }
+
+    /// <summary>Resumes videos paused for the tray when the panel is shown again.</summary>
+    public void ResumePlaybackFromTray()
+    {
+        foreach (var item in Videos.ToList())
+        {
+            item.ResumeFromTray();
+        }
+    }
+
     private void SaveSettings()
     {
         _settings = new AppSettings
@@ -1232,6 +1254,36 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         return _dispatcher.Invoke(BuildVideoInfo);
+    }
+
+    private PanelSizeDto GetPanelSizeOnUiThread()
+    {
+        if (_dispatcher.CheckAccess())
+        {
+            return BuildPanelSize();
+        }
+
+        return _dispatcher.Invoke(BuildPanelSize);
+    }
+
+    /// <summary>
+    /// Estimates the sidebar's 16:9 video frame size from the panel width so
+    /// the extension can choose a matching resolution for auto-sent streams.
+    /// The card itself reports the exact surface height to its own player.
+    /// </summary>
+    private PanelSizeDto BuildPanelSize()
+    {
+        const int chromeWidthDip = 57; // scrollbar, list margins, card border and padding
+        var frameWidthDip = Math.Max(1, PanelWidth - chromeWidthDip);
+        var frameHeightDip = Math.Max(1, (int)Math.Round(frameWidthDip * 9.0 / 16.0));
+        var scale = _selectedDisplay.Scale > 0 ? _selectedDisplay.Scale : 1.0;
+        return new PanelSizeDto
+        {
+            PanelWidthDip = PanelWidth,
+            VideoHeightDip = frameHeightDip,
+            VideoHeightPixels = Math.Max(1, (int)Math.Ceiling(frameHeightDip * scale)),
+            Scale = scale,
+        };
     }
 
     private IReadOnlyList<VideoInfoDto> BuildVideoInfo()

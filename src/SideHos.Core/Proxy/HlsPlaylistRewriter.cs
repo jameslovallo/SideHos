@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -19,6 +20,12 @@ public static partial class HlsPlaylistRewriter
 
     [GeneratedRegex("URI=\"([^\"]*)\"", RegexOptions.CultureInvariant)]
     private static partial Regex UriAttributeRegex();
+
+    [GeneratedRegex(@"RESOLUTION\s*=\s*(\d+)\s*[xX]\s*(\d+)", RegexOptions.CultureInvariant)]
+    private static partial Regex ResolutionAttributeRegex();
+
+    [GeneratedRegex(@"BANDWIDTH\s*=\s*(\d+)", RegexOptions.CultureInvariant)]
+    private static partial Regex BandwidthAttributeRegex();
 
     public static string Rewrite(string playlist, Uri playlistUri, Func<Uri, string> mapUri)
     {
@@ -106,6 +113,142 @@ public static partial class HlsPlaylistRewriter
         }
 
         return output;
+    }
+
+    /// <summary>
+    /// Picks the variant that fits <paramref name="targetHeight"/> from an HLS
+    /// master playlist: the smallest variant that is at least the target
+    /// height, or the largest variant when every variant is smaller. Higher
+    /// bandwidth breaks ties. Media playlists, an unknown target height, and
+    /// masters without RESOLUTION attributes are returned unchanged.
+    /// </summary>
+    public static string SelectVariantForHeight(string playlist, int targetHeight)
+    {
+        ArgumentNullException.ThrowIfNull(playlist);
+
+        const string streamInfPrefix = "#EXT-X-STREAM-INF:";
+        if (targetHeight <= 0 || !playlist.Contains(streamInfPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return playlist;
+        }
+
+        var isCrlf = playlist.Contains("\r\n", StringComparison.Ordinal);
+        var rawLines = playlist.Split('\n');
+        var lines = isCrlf
+            ? rawLines.Select(line => line.TrimEnd('\r')).ToArray()
+            : rawLines;
+
+        var variants = new List<VariantSpan>();
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var trimmed = lines[index].Trim();
+            if (!trimmed.StartsWith(streamInfPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var attributes = trimmed[streamInfPrefix.Length..];
+            uint height = 0;
+            ulong bandwidth = 0;
+            var resolution = ResolutionAttributeRegex().Match(attributes);
+            if (resolution.Success)
+            {
+                uint.TryParse(resolution.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out height);
+            }
+
+            var bandwidthMatch = BandwidthAttributeRegex().Match(attributes);
+            if (bandwidthMatch.Success)
+            {
+                ulong.TryParse(bandwidthMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out bandwidth);
+            }
+
+            var uriIndex = -1;
+            for (var next = index + 1; next < lines.Length; next++)
+            {
+                var candidate = lines[next].Trim();
+                if (candidate.Length == 0)
+                {
+                    continue;
+                }
+
+                if (candidate[0] == '#')
+                {
+                    if (candidate.StartsWith(streamInfPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                uriIndex = next;
+                break;
+            }
+
+            if (uriIndex >= 0)
+            {
+                variants.Add(new VariantSpan(index, uriIndex, height, bandwidth));
+            }
+        }
+
+        var sized = variants.Where(variant => variant.Height > 0).ToList();
+        if (sized.Count == 0)
+        {
+            return playlist;
+        }
+
+        var target = (uint)targetHeight;
+        var selected = sized
+            .Where(variant => variant.Height >= target)
+            .OrderBy(variant => variant.Height)
+            .ThenByDescending(variant => variant.Bandwidth)
+            .FirstOrDefault() ??
+            sized
+                .OrderByDescending(variant => variant.Height)
+                .ThenByDescending(variant => variant.Bandwidth)
+                .First();
+
+        var remove = new bool[lines.Length];
+        foreach (var variant in variants)
+        {
+            if (ReferenceEquals(variant, selected))
+            {
+                continue;
+            }
+
+            for (var index = variant.TagIndex; index <= variant.UriIndex; index++)
+            {
+                remove[index] = true;
+            }
+        }
+
+        var kept = new List<string>(lines.Length);
+        for (var index = 0; index < lines.Length; index++)
+        {
+            if (!remove[index])
+            {
+                kept.Add(lines[index]);
+            }
+        }
+
+        var newline = isCrlf ? "\r\n" : "\n";
+        return string.Join(newline, kept);
+    }
+
+    private sealed class VariantSpan
+    {
+        public VariantSpan(int tagIndex, int uriIndex, uint height, ulong bandwidth)
+        {
+            TagIndex = tagIndex;
+            UriIndex = uriIndex;
+            Height = height;
+            Bandwidth = bandwidth;
+        }
+
+        public int TagIndex { get; }
+        public int UriIndex { get; }
+        public uint Height { get; }
+        public ulong Bandwidth { get; }
     }
 
     private static string? TryMapReference(string reference, Uri baseUri, Func<Uri, string> mapUri)

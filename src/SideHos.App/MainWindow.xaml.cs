@@ -139,6 +139,7 @@ public partial class MainWindow : Window
         ApplyLayout();
         Activate();
         NativeMethods.SetForegroundWindow(_hwnd);
+        _viewModel.ResumePlaybackFromTray();
     }
 
     private void HideToTray()
@@ -149,6 +150,7 @@ public partial class MainWindow : Window
         }
 
         _isHiddenToTray = true;
+        _viewModel.PausePlaybackForTray();
 
         // Release the reserved desktop strip while the panel is hidden so
         // other windows can use the space. It is re-reserved on restore.

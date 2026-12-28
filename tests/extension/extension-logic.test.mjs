@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const extensionDir = path.resolve(here, "..", "..", "extension");
+const senderSource = fs.readFileSync(path.join(extensionDir, "sender.js"), "utf8");
 const popupSource = fs.readFileSync(path.join(extensionDir, "popup.js"), "utf8");
 const contentSource = fs.readFileSync(path.join(extensionDir, "content.js"), "utf8");
 const backgroundSource = fs.readFileSync(path.join(extensionDir, "background.js"), "utf8");
@@ -126,8 +127,9 @@ const popupContext = vm.createContext({
   },
 });
 vm.runInContext(resolversSource, popupContext, { filename: "site-resolvers.js" });
+vm.runInContext(senderSource, popupContext, { filename: "sender.js" });
 vm.runInContext(
-  popupSource + "\n;globalThis.__test = { parseHlsPlaylist, enrichHlsCandidates, mergeCandidates, classifyByUrl, isChunkFileCandidate, hasWholeFileEvidence, siteResolutionMessage, buildPayload };",
+  popupSource + "\n;globalThis.__test = { parseHlsPlaylist, enrichHlsCandidates, mergeCandidates, classifyByUrl, isChunkFileCandidate, hasWholeFileEvidence, siteResolutionMessage, buildPayload, pickStreamForSidebar, selectVariantForHeight };",
   popupContext,
   { filename: "popup.js" },
 );
@@ -932,15 +934,76 @@ assert.equal(
 /* ---------------- background.js tests ---------------- */
 
 const noop = { addListener() {} };
+const createdMenus = [];
+const notifications = [];
+const postedPayloads = [];
+const backgroundFetchCalls = [];
+let contextClickHandler = null;
+let onInstalledHandler = null;
+const backgroundRoutes = new Map([
+  ["https://cdn.example.com/live/master.m3u8", { text: masterText }],
+  ["https://cdn.example.com/live/360p/index.m3u8", { text: siteVariantText }],
+  ["https://cdn.example.com/live/720p/index.m3u8", { text: siteVariantText }],
+  [
+    "https://example.com/article",
+    {
+      text: `<!doctype html><html><head><title>Article page</title></head><body><script>const src = "https:\\/\\/cdn.example.com\\/live\\/master.m3u8";</script><video src="https://cdn.example.com/movie.mp4"></video></body></html>`,
+      contentType: "text/html",
+    },
+  ],
+]);
+const jsonResponse = (data) => new Response(JSON.stringify(data), {
+  status: 200,
+  headers: { "content-type": "application/json" },
+});
 const backgroundContext = vm.createContext({
   console,
   URL,
+  AbortController,
+  Promise,
+  Response,
+  Headers,
+  navigator: { userAgent: "test" },
   // Pending-request expiry timers are not under test; avoid keeping Node alive.
   setTimeout: () => 0,
   clearTimeout: () => {},
+  fetch: async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    backgroundFetchCalls.push({ url, init });
+    if (url === "http://127.0.0.1:47831/api/health") {
+      return jsonResponse({ app: "SideHos", version: "1.0.0", ok: true, port: 47831 });
+    }
+    if (url === "http://127.0.0.1:47831/api/panel-size") {
+      return jsonResponse({ panelWidthDip: 420, videoHeightDip: 204, videoHeightPixels: 306, scale: 1.5 });
+    }
+    if (url === "http://127.0.0.1:47831/api/videos" && init && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      postedPayloads.push(body);
+      const first = body.videos[0];
+      return jsonResponse({
+        accepted: 1,
+        duplicates: 0,
+        rejected: 0,
+        results: [{ url: first.url, status: "added", id: "added-1", title: first.title || "Video" }],
+      });
+    }
+    const route = backgroundRoutes.get(url);
+    if (!route) {
+      throw new Error(`No background fetch stub for ${url}`);
+    }
+    return new Response(route.text, {
+      status: 200,
+      headers: { "content-type": route.contentType || "application/vnd.apple.mpegurl" },
+    });
+  },
   browser: {
     storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
-    runtime: { onMessage: noop },
+    runtime: {
+      onMessage: noop,
+      onInstalled: { addListener: (fn) => { onInstalledHandler = fn; } },
+      onStartup: noop,
+      getURL: (resource) => `moz-extension://test/${resource}`,
+    },
     webRequest: {
       onBeforeRequest: noop,
       onBeforeSendHeaders: noop,
@@ -948,11 +1011,27 @@ const backgroundContext = vm.createContext({
       onCompleted: noop,
       onErrorOccurred: noop,
     },
-    tabs: { onUpdated: noop, onRemoved: noop },
+    tabs: {
+      onUpdated: noop,
+      onRemoved: noop,
+      get: async (tabId) => ({ id: tabId, url: "https://example.com/page", title: "Page" }),
+      query: async () => [],
+      sendMessage: async () => null,
+    },
+    scripting: { executeScript: async () => [] },
+    cookies: { getAll: async () => [] },
+    contextMenus: {
+      create: (item) => createdMenus.push(item),
+      removeAll: async () => {},
+      onClicked: { addListener: (fn) => { contextClickHandler = fn; } },
+    },
+    notifications: { create: async (id, options) => { notifications.push({ id, options }); } },
   },
 });
+vm.runInContext(resolversSource, backgroundContext, { filename: "site-resolvers.js" });
+vm.runInContext(senderSource, backgroundContext, { filename: "sender.js" });
 vm.runInContext(
-  backgroundSource + "\n;globalThis.__test = { classifyCandidate, onBeforeSendHeaders, onHeadersReceived, getCandidatesForTab, onTabUpdated };",
+  backgroundSource + "\n;globalThis.__test = { classifyCandidate, onBeforeSendHeaders, onHeadersReceived, getCandidatesForTab, onTabUpdated, registerContextMenus, onContextMenuClicked, sendLinkToSideHos, sendTabToSideHos, extractPlaylistsFromHtml };",
   backgroundContext,
   { filename: "background.js" },
 );
@@ -1091,5 +1170,131 @@ assert.deepEqual(
   "SPA route change keeps only candidates captured for the current room",
 );
 assert.equal(spaCandidates.pageUrl, newRoomUrl);
+
+
+/* ---------------- resolution + context menu tests ---------------- */
+
+// A master playlist is kept intact when auto-sending so SideHos can pick the
+// variant from the live sidebar video height.
+const masterOnlyMerged = popup.mergeCandidates(
+  { id: 31, title: "itslittlelucia - StripChat", url: "https://stripchat.com/itslittlelucia" },
+  stripchatNetwork,
+  stripchatScan,
+  stripchatResolution,
+);
+const masterKept = await popup.enrichHlsCandidates(masterOnlyMerged.supported, { expandMasters: false });
+assert.equal(masterKept.length, 1, "master is not expanded for auto-send");
+assert.equal(masterKept[0].url, stripchatMasterUrl, "master URL is kept for app-side resolution selection");
+assert.equal(masterKept[0].playlistType, "master");
+assert.equal(masterKept[0].isLive, true, "master inherits LIVE from variant probes");
+
+// Resolver/sidebar resolution choice: smallest variant at or above the sidebar
+// video height, else the largest one, with higher bandwidth breaking ties.
+const sidebarVariants = [
+  { url: "https://cdn.example.com/720.m3u8", kind: "hls", height: 720, bandwidth: 2400000 },
+  { url: "https://cdn.example.com/360.m3u8", kind: "hls", height: 360, bandwidth: 800000 },
+  { url: "https://cdn.example.com/480-low.m3u8", kind: "hls", height: 480, bandwidth: 1000000 },
+  { url: "https://cdn.example.com/480-high.m3u8", kind: "hls", height: 480, bandwidth: 1500000 },
+];
+assert.equal(popup.pickStreamForSidebar(sidebarVariants, 306).url, "https://cdn.example.com/360.m3u8", "306px sidebar picks 360p");
+assert.equal(popup.pickStreamForSidebar(sidebarVariants, 400).url, "https://cdn.example.com/480-high.m3u8", "480p tie picks highest bandwidth");
+assert.equal(popup.pickStreamForSidebar(sidebarVariants, 1080).url, "https://cdn.example.com/720.m3u8", "large sidebar picks the largest available");
+assert.equal(popup.pickStreamForSidebar(sidebarVariants, 100).url, "https://cdn.example.com/360.m3u8", "tiny sidebar picks the smallest available");
+assert.equal(popup.pickStreamForSidebar(sidebarVariants, 0).url, "https://cdn.example.com/720.m3u8", "unknown sidebar keeps Auto (highest)");
+assert.equal(
+  popup.pickStreamForSidebar([
+    { url: "https://cdn.example.com/master.m3u8", kind: "hls", playlistType: "master", from: ["network"] },
+    ...sidebarVariants,
+  ], 306).url,
+  "https://cdn.example.com/master.m3u8",
+  "a master playlist wins so SideHos chooses the variant itself",
+);
+
+// Context menu entries register on install/startup.
+createdMenus.length = 0;
+bg.registerContextMenus();
+assert.equal(createdMenus.length, 2);
+assert.equal(createdMenus[0].id, "sidehos-send-link");
+assert.deepEqual([...createdMenus[0].contexts], ["link"]);
+assert.equal(createdMenus[1].id, "sidehos-send-tab");
+assert.deepEqual([...createdMenus[1].contexts], ["page", "tab"]);
+assert.equal(typeof contextClickHandler, "function", "context menu click listener is wired");
+assert.equal(typeof onInstalledHandler, "function", "onInstalled listener is wired");
+
+// Right-click > Send tab to SideHos: captured HLS master is posted as a
+// master (not a variant) and the sidebar size is read from the app.
+const tabToSend = { id: 40, url: "https://example.com/watch", title: "Live page", cookieStoreId: "firefox-default" };
+bg.onBeforeSendHeaders({
+  requestId: "req-send-tab-master",
+  tabId: tabToSend.id,
+  url: "https://cdn.example.com/live/master.m3u8",
+  method: "GET",
+  type: "xmlhttprequest",
+  requestHeaders: [{ name: "Referer", value: tabToSend.url }],
+});
+bg.onHeadersReceived({
+  requestId: "req-send-tab-master",
+  tabId: tabToSend.id,
+  url: "https://cdn.example.com/live/master.m3u8",
+  statusCode: 200,
+  type: "xmlhttprequest",
+  responseHeaders: [{ name: "Content-Type", value: "application/vnd.apple.mpegurl" }],
+});
+postedPayloads.length = 0;
+notifications.length = 0;
+const tabResult = await bg.onContextMenuClicked({ menuItemId: "sidehos-send-tab", tabId: tabToSend.id }, tabToSend);
+assert.equal(tabResult.ok, true);
+assert.equal(tabResult.targetHeight, 306, "sidebar video height is read from /api/panel-size");
+assert.equal(postedPayloads.length, 1);
+assert.equal(postedPayloads[0].videos.length, 1, "one stream is auto-sent");
+assert.equal(postedPayloads[0].videos[0].url, "https://cdn.example.com/live/master.m3u8", "master stays a master");
+assert.equal(postedPayloads[0].videos[0].kind, "hls");
+assert.equal(postedPayloads[0].videos[0].isLive, true);
+assert.equal(postedPayloads[0].videos[0].referer, tabToSend.url);
+assert.ok(notifications.some((entry) => /Sent "/.test(entry.options.message)), "notification confirms the send");
+assert.ok(backgroundFetchCalls.some((call) => call.url === "http://127.0.0.1:47831/api/panel-size"));
+assert.ok(contextClickHandler && typeof contextClickHandler === "function");
+
+// Right-click > Send link to SideHos on a direct HLS master link.
+postedPayloads.length = 0;
+const directLinkResult = await bg.onContextMenuClicked(
+  { menuItemId: "sidehos-send-link", linkUrl: "https://cdn.example.com/live/master.m3u8" },
+  { id: 41, url: "https://example.com/watch", cookieStoreId: "firefox-default" },
+);
+assert.equal(directLinkResult.ok, true);
+assert.equal(postedPayloads[0].videos[0].url, "https://cdn.example.com/live/master.m3u8");
+assert.equal(postedPayloads[0].videos[0].kind, "hls");
+assert.equal(postedPayloads[0].videos[0].pageUrl, "https://cdn.example.com/live/master.m3u8");
+
+// Right-click > Send link to SideHos on a generic page link reads its HTML and
+// picks the embedded playlist.
+postedPayloads.length = 0;
+const pageLinkResult = await bg.onContextMenuClicked(
+  { menuItemId: "sidehos-send-link", linkUrl: "https://example.com/article" },
+  { id: 42, url: "https://example.com/", cookieStoreId: "firefox-default" },
+);
+assert.equal(pageLinkResult.ok, true);
+assert.equal(postedPayloads[0].videos[0].url, "https://cdn.example.com/live/master.m3u8", "embedded playlist is sent");
+assert.equal(postedPayloads[0].videos[0].title, "Article page");
+assert.ok(
+  bg.extractPlaylistsFromHtml("document.write('https:\\/\\/cdn.example.com\\/live\\/master.m3u8')", "https://example.com/")
+    .includes("https://cdn.example.com/live/master.m3u8"),
+  "escaped playlist URLs in link HTML are unescaped",
+);
+assert.equal(
+  bg.extractPlaylistsFromHtml('<a href="https://edge-hls.doppiocdn.net/ping.m3u8">x</a>', "https://example.com/").length,
+  0,
+  "health-check playlists are ignored in link HTML",
+);
+
+// Nothing transferable produces a clear failure and no POST.
+postedPayloads.length = 0;
+const emptyLinkResult = await bg.onContextMenuClicked(
+  { menuItemId: "sidehos-send-link", linkUrl: "https://example.com/missing" },
+  { id: 43, url: "https://example.com/", cookieStoreId: "firefox-default" },
+);
+assert.equal(emptyLinkResult.ok, false);
+assert.equal(postedPayloads.length, 0);
+assert.ok(emptyLinkResult.message.length > 0);
 
 console.log("ALL EXTENSION LOGIC TESTS PASSED");

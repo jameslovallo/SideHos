@@ -29,7 +29,7 @@ const HLS_CONTENT_TYPES = new Set([
 
 const HLS_EXTENSIONS = new Set([".m3u8", ".m3u"]);
 
-const DIRECT_EXTENSIONS = new Set([
+const BG_DIRECT_EXTENSIONS = new Set([
   ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".flv", ".ogv", ".3gp",
   ".mpg", ".mpeg",
 ]);
@@ -40,7 +40,7 @@ const SEGMENT_EXTENSIONS = new Set([
   ".gif", ".svg", ".js", ".css", ".map", ".woff", ".woff2",
 ]);
 
-const SEGMENT_CONTENT_TYPES = new Set([
+const BG_SEGMENT_CONTENT_TYPES = new Set([
   "video/mp2t",
   "video/iso.segment",
   "audio/iso.segment",
@@ -312,7 +312,7 @@ function classifyCandidate(url, contentType) {
     return "dash";
   }
 
-  if (SEGMENT_CONTENT_TYPES.has(ct) || SEGMENT_EXTENSIONS.has(ext)) {
+  if (BG_SEGMENT_CONTENT_TYPES.has(ct) || SEGMENT_EXTENSIONS.has(ext)) {
     return null;
   }
 
@@ -328,7 +328,7 @@ function classifyCandidate(url, contentType) {
     return "file";
   }
 
-  if (DIRECT_EXTENSIONS.has(ext)) {
+  if (BG_DIRECT_EXTENSIONS.has(ext)) {
     const generic = !ct || ct === "application/octet-stream" || ct === "binary/octet-stream" || ct === "application/binary";
     if (generic || ct === "application/mp4") {
       return "file";
@@ -487,7 +487,7 @@ function directoryOf(url) {
  * Drops HLS playlists that live in subdirectories of another captured HLS
  * playlist (variant/rendition playlists referenced by a master playlist).
  */
-function pruneHlsVariants(candidates) {
+function pruneCapturedHlsVariants(candidates) {
   const hls = candidates.filter((candidate) => candidate.kind === "hls");
   if (hls.length < 2) {
     return candidates;
@@ -667,7 +667,7 @@ async function getCandidatesForTab(tabId, currentPageUrl) {
     state = getTabState(tabId, true, normalizedCurrent);
   }
 
-  const candidates = pruneHlsVariants(state.candidates.map((candidate) => ({ ...candidate })));
+  const candidates = pruneCapturedHlsVariants(state.candidates.map((candidate) => ({ ...candidate })));
   state.candidates = candidates;
   return { candidates, pageUrl: state.pageUrl || normalizedCurrent };
 }
@@ -731,3 +731,420 @@ browser.tabs.onRemoved.addListener((tabId) => {
 
 // Pick up tabs that are already open when the event page restarts.
 void ensureLoaded();
+
+/* ---------- Context menu: send a link or tab to SideHos ---------- */
+
+const CONTEXT_MENU_SEND_LINK = "sidehos-send-link";
+const CONTEXT_MENU_SEND_TAB = "sidehos-send-tab";
+
+function registerContextMenus() {
+  if (!browser.contextMenus || typeof browser.contextMenus.create !== "function") {
+    return;
+  }
+  browser.contextMenus.create({
+    id: CONTEXT_MENU_SEND_LINK,
+    title: "Send link to SideHos",
+    contexts: ["link"],
+  });
+  browser.contextMenus.create({
+    id: CONTEXT_MENU_SEND_TAB,
+    title: "Send tab to SideHos",
+    contexts: ["page", "tab"],
+  });
+}
+
+function resetContextMenus() {
+  if (!browser.contextMenus) {
+    return;
+  }
+  if (typeof browser.contextMenus.removeAll === "function") {
+    Promise.resolve(browser.contextMenus.removeAll())
+      .catch(() => {})
+      .then(() => registerContextMenus());
+    return;
+  }
+  registerContextMenus();
+}
+
+if (browser.runtime) {
+  if (browser.runtime.onInstalled && typeof browser.runtime.onInstalled.addListener === "function") {
+    browser.runtime.onInstalled.addListener(() => resetContextMenus());
+  }
+  if (browser.runtime.onStartup && typeof browser.runtime.onStartup.addListener === "function") {
+    browser.runtime.onStartup.addListener(() => resetContextMenus());
+  }
+}
+
+function extractPlaylistsFromHtml(html, baseUrl) {
+  if (typeof html !== "string" || !html) {
+    return [];
+  }
+  const text = html
+    .replace(/\\u002[fF]/g, "/")
+    .replace(/\\u0026/gi, "&")
+    .replace(/\\\//g, "/")
+    .replace(/&amp;/g, "&")
+    .replace(/&#38;/g, "&")
+    .replace(/&#x2[fF];/g, "/")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#34;/g, "\"")
+    .replace(/\\"/g, "\"");
+  const found = [];
+  const push = (value) => {
+    if (typeof value !== "string" || /[{}]/.test(value)) {
+      return;
+    }
+    let absolute = "";
+    try {
+      absolute = new URL(value, baseUrl).href;
+    } catch {
+      return;
+    }
+    if (!/^https?:\/\//i.test(absolute) || /%7B|%7D/i.test(absolute)) {
+      return;
+    }
+    let name = "";
+    try {
+      name = decodeURIComponent(new URL(absolute).pathname.split("/").pop() || "");
+    } catch {
+      name = "";
+    }
+    if (/^(?:ping|health(?:check)?)\.m3u8$/i.test(name)) {
+      return;
+    }
+    const cleaned = stripHash(absolute).replace(/[),;]+$/, "");
+    if (cleaned && !found.includes(cleaned)) {
+      found.push(cleaned);
+    }
+  };
+  const patterns = [
+    /https?:\/\/[^\s"'<>]+?\.m3u8(?:\?[^\s"'<>]*)?/gi,
+    /["'(=](\/\/[^\s"'<>]+?\.m3u8(?:\?[^\s"'<>]*)?)/gi,
+    /["'(=](\/[^\s"'<>]+?\.m3u8(?:\?[^\s"'<>]*)?)/gi,
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      push(match[1] || match[0]);
+      if (found.length >= 16) {
+        return found;
+      }
+    }
+  }
+  return found;
+}
+
+function extractVideosFromHtml(html, baseUrl) {
+  if (typeof html !== "string" || !html) {
+    return [];
+  }
+  const found = [];
+  const push = (value) => {
+    if (typeof value !== "string" || !value.trim()) {
+      return;
+    }
+    let absolute = "";
+    try {
+      absolute = new URL(value.trim(), baseUrl).href;
+    } catch {
+      return;
+    }
+    if (!/^https?:\/\//i.test(absolute)) {
+      return;
+    }
+    const cleaned = stripHash(absolute);
+    if (classifyByUrl(cleaned) !== "file") {
+      return;
+    }
+    if (!found.includes(cleaned)) {
+      found.push(cleaned);
+    }
+  };
+  const patterns = [
+    /<video\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi,
+    /<source\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi,
+    /<meta\b[^>]*\bproperty\s*=\s*["']og:video(?::url|:secure_url)?["'][^>]*\bcontent\s*=\s*["']([^"']+)["']/gi,
+    /<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bproperty\s*=\s*["']og:video(?::url|:secure_url)?["']/gi,
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(html)) !== null) {
+      push(match[1]);
+    }
+  }
+  return found.slice(0, 8);
+}
+
+async function fetchLinkPageCandidates(url) {
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      redirect: "follow",
+      headers: { Accept: "text/html, application/xhtml+xml, */*" },
+    });
+    if (!response.ok) {
+      return { title: "", playlists: [], videos: [] };
+    }
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (contentType && !/html|text\/plain|xml/.test(contentType)) {
+      return { title: "", playlists: [], videos: [] };
+    }
+    const html = await response.text();
+    const baseUrl = response.url || url;
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+    const title = cleanTitle(titleMatch ? titleMatch[1].replace(/\s+/g, " ") : "");
+    const playlists = extractPlaylistsFromHtml(html, baseUrl);
+    const videos = extractVideosFromHtml(html, baseUrl).map((videoUrl) => ({
+      url: videoUrl,
+      urls: [videoUrl],
+      title,
+    }));
+    return { title, playlists, videos };
+  } catch {
+    return { title: "", playlists: [], videos: [] };
+  }
+}
+
+async function postAutoPayloads(payloadVideos, baseUrl) {
+  let response;
+  try {
+    response = await fetch(`${baseUrl}/api/videos`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ videos: payloadVideos }),
+    });
+  } catch {
+    return { ok: false, message: "Couldn't reach SideHos. Is the desktop app still running?" };
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const message = data && typeof data.error === "string"
+      ? data.error
+      : `SideHos returned HTTP ${response.status}.`;
+    return { ok: false, message };
+  }
+  const result = data && Array.isArray(data.results) ? data.results[0] : null;
+  if (result && result.status === "duplicate") {
+    return { ok: true, duplicate: true, message: "This stream is already in SideHos." };
+  }
+  if (result && result.status === "rejected") {
+    return {
+      ok: false,
+      message: typeof result.error === "string" && result.error
+        ? result.error
+        : "SideHos rejected this stream.",
+    };
+  }
+  const title = cleanTitle(
+    (result && typeof result.title === "string" && result.title) ||
+    (payloadVideos[0] && payloadVideos[0].title) ||
+    "Video",
+  );
+  return { ok: true, added: true, title, message: `Sent "${title}" to SideHos.` };
+}
+
+async function sendStreamsToApp(server, items, tab) {
+  const panel = await fetchPanelSize(server.baseUrl);
+  const targetHeight = panel ? panel.heightPixels : 0;
+  const item = pickStreamForSidebar(items, targetHeight);
+  if (!item) {
+    return { ok: false, message: "No playable video stream was found." };
+  }
+  const payload = await buildPayload(item, tab);
+  const result = await postAutoPayloads([payload], server.baseUrl);
+  return { ...result, url: item.url, kind: item.kind, targetHeight };
+}
+
+async function sendDirectLinkToSideHos(url, tab, server) {
+  const normalized = stripHash(url);
+  const kind = classifyByUrl(normalized);
+  if (!kind) {
+    return { ok: false, message: "This link is not a direct video, HLS or DASH URL." };
+  }
+  const title = cleanTitle(deriveDefaultTitle({ url: normalized }));
+  const linkTab = {
+    id: tab && Number.isInteger(tab.id) ? tab.id : undefined,
+    cookieStoreId: tab && tab.cookieStoreId ? tab.cookieStoreId : undefined,
+    title,
+    url: normalized,
+  };
+  const merged = mergeCandidates(linkTab, [{ url: normalized, kind, from: "link" }], null);
+  // Probe HLS so a master playlist stays a master (SideHos picks the variant
+  // from the sidebar size) and live streams keep their LIVE hint.
+  const items = await enrichHlsCandidates(merged.supported, { expandMasters: false });
+  return sendStreamsToApp(server, items.length > 0 ? items : merged.supported, linkTab);
+}
+
+async function sendTabToSideHos(tab) {
+  if (!tab || typeof tab.url !== "string" || !/^https?:/i.test(tab.url)) {
+    return { ok: false, message: "This tab can't be sent to SideHos. Open a regular website tab first." };
+  }
+  const server = await discoverServer();
+  if (!server) {
+    return { ok: false, message: "SideHos isn't running. Start the desktop app, then try again." };
+  }
+  if (classifyByUrl(tab.url)) {
+    return sendDirectLinkToSideHos(tab.url, tab, server);
+  }
+  let networkCandidates = [];
+  try {
+    await ensureLoaded();
+    const captured = await getCandidatesForTab(tab.id, tab.url);
+    networkCandidates = captured.candidates;
+  } catch {
+    networkCandidates = [];
+  }
+  const scan = await scanPage(tab);
+  const siteResolution = await resolveSiteStream(tab, scan, networkCandidates);
+  const merged = mergeCandidates(tab, networkCandidates, scan, siteResolution);
+  const items = await enrichHlsCandidates(merged.supported, { expandMasters: false });
+  if (items.length === 0) {
+    const siteMessage = siteResolutionMessage(siteResolution);
+    if (siteMessage) {
+      return { ok: false, message: `${siteMessage.title}. ${siteMessage.detail}` };
+    }
+    return {
+      ok: false,
+      message: merged.chunkCount > 0
+        ? "Only stream fragments were found. Start playback on the page, then try again."
+        : "No playable video stream was found on this tab.",
+    };
+  }
+  return sendStreamsToApp(server, items, tab);
+}
+
+async function sendLinkToSideHos(linkUrl, sourceTab) {
+  const url = typeof linkUrl === "string" ? linkUrl.trim() : "";
+  if (!/^https?:\/\//i.test(url)) {
+    return { ok: false, message: "SideHos can only take http:// or https:// links." };
+  }
+  const server = await discoverServer();
+  if (!server) {
+    return { ok: false, message: "SideHos isn't running. Start the desktop app, then try again." };
+  }
+  if (classifyByUrl(url)) {
+    return sendDirectLinkToSideHos(url, sourceTab, server);
+  }
+  const cookieStoreId = sourceTab && sourceTab.cookieStoreId ? sourceTab.cookieStoreId : undefined;
+  const sites = globalThis.SideHosSites;
+  const room = sites ? sites.parseRoomPage(url) : null;
+  if (room) {
+    const linkTab = {
+      id: sourceTab && Number.isInteger(sourceTab.id) ? sourceTab.id : undefined,
+      cookieStoreId,
+      title: `${room.siteName} - ${room.name}`,
+      url: room.url || url,
+    };
+    const result = await sites.resolveRoomStream(room, { scan: null, candidates: [] });
+    const siteResolution = { room, result: result || { status: "not-found" } };
+    const merged = mergeCandidates(linkTab, [], null, siteResolution);
+    const items = await enrichHlsCandidates(merged.supported, { expandMasters: false });
+    if (items.length === 0) {
+      const siteMessage = siteResolutionMessage(siteResolution);
+      return {
+        ok: false,
+        message: siteMessage
+          ? `${siteMessage.title}. ${siteMessage.detail}`
+          : "No playable stream was found for this link.",
+      };
+    }
+    return sendStreamsToApp(server, items, linkTab);
+  }
+  // Generic page link: read the link's HTML for playlists or <video> sources.
+  // Pages that build a blob: player only work from the open tab.
+  const page = await fetchLinkPageCandidates(url);
+  if (page.playlists.length === 0 && page.videos.length === 0) {
+    return {
+      ok: false,
+      message: "No playable video stream was found at this link. Open the link, then right-click the page and choose \"Send tab to SideHos\".",
+    };
+  }
+  const linkTab = {
+    id: sourceTab && Number.isInteger(sourceTab.id) ? sourceTab.id : undefined,
+    cookieStoreId,
+    title: page.title || url,
+    url,
+  };
+  const merged = mergeCandidates(
+    linkTab,
+    [],
+    { title: page.title, videos: page.videos, resources: [], playlists: page.playlists },
+    null,
+  );
+  const items = await enrichHlsCandidates(merged.supported, { expandMasters: false });
+  if (items.length === 0) {
+    return { ok: false, message: "No playable video stream was found at this link." };
+  }
+  return sendStreamsToApp(server, items, linkTab);
+}
+
+async function notifyAutoSendResult(result) {
+  if (!browser.notifications || typeof browser.notifications.create !== "function") {
+    return;
+  }
+  const message = result && typeof result.message === "string" && result.message
+    ? result.message
+    : "Done.";
+  const iconUrl = browser.runtime && typeof browser.runtime.getURL === "function"
+    ? browser.runtime.getURL("icons/icon-128.png")
+    : "icons/icon-128.png";
+  try {
+    await browser.notifications.create("sidehos-send-result", {
+      type: "basic",
+      iconUrl,
+      title: "SideHos",
+      message,
+    });
+  } catch {
+    // Notifications are best-effort feedback.
+  }
+}
+
+async function onContextMenuClicked(info, tab) {
+  if (!info || typeof info !== "object") {
+    return undefined;
+  }
+  if (info.menuItemId === CONTEXT_MENU_SEND_LINK) {
+    const result = await sendLinkToSideHos(info.linkUrl, tab || info.tab || null);
+    await notifyAutoSendResult(result);
+    return result;
+  }
+  if (info.menuItemId === CONTEXT_MENU_SEND_TAB) {
+    let targetTab = tab || info.tab || null;
+    if (!targetTab && Number.isInteger(info.tabId)) {
+      try {
+        targetTab = await browser.tabs.get(info.tabId);
+      } catch {
+        targetTab = null;
+      }
+    }
+    if (!targetTab) {
+      try {
+        const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+        targetTab = tabs && tabs[0] ? tabs[0] : null;
+      } catch {
+        targetTab = null;
+      }
+    }
+    const result = await sendTabToSideHos(targetTab);
+    await notifyAutoSendResult(result);
+    return result;
+  }
+  return undefined;
+}
+
+if (browser.contextMenus &&
+    browser.contextMenus.onClicked &&
+    typeof browser.contextMenus.onClicked.addListener === "function") {
+  browser.contextMenus.onClicked.addListener((info, tab) => {
+    void onContextMenuClicked(info, tab);
+  });
+}

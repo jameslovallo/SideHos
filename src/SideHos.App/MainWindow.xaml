@@ -454,7 +454,7 @@
                                            TextWrapping="Wrap"
                                            LineHeight="17"
                                            Margin="0,7,0,0" />
-                                <TextBlock Text="In Firefox, open the SideHos extension on a page with a video, add it here, then close the tab. SideHos fetches the stream itself, so the browser no longer has to stay open."
+                                <TextBlock Text="In Firefox, open the SideHos extension on a page with a video, add it here, then close the tab. You can also right-click a link, page, or tab and choose Send to SideHos. SideHos fetches the stream itself, so the browser no longer has to stay open."
                                            FontSize="11.5"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            TextWrapping="Wrap"
