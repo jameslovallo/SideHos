@@ -28,8 +28,53 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      - name: Build app
-        run: dotnet build src/SideHos.App/SideHos.App.csproj -c Release -p:Platform=x64
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $path = 'src/SideHos.App/SideHos.App.csproj'
+          $content = Get-Content -Path $path -Raw
+          $match = [regex]::Match($content, '<Version>(\d+\.\d+\.\d+)</Version>')
+          if (-not $match.Success) {
+            throw "No <Version> element was found in $path."
+          }
+
+          "version=$($match.Groups[1].Value)" >> $env:GITHUB_OUTPUT
+          Write-Host "Building version $($match.Groups[1].Value)"
+
+      - name: Publish app
+        run: dotnet publish src/SideHos.App/SideHos.App.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -o publish/SideHos
+
+      - name: Package app
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $asset = "SideHos-$env:VERSION-win-x64.zip"
+          Compress-Archive -Path 'publish/SideHos' -DestinationPath $asset -Force
+          Write-Host "Created $asset"
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          $tag = "v$env:VERSION"
+          $asset = "SideHos-$env:VERSION-win-x64.zip"
+          $existing = gh release view $tag --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            gh release upload $tag $asset --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not upload $asset to release $tag."
+            }
+          } else {
+            gh release create $tag $asset --title "SideHos $env:VERSION" --notes "Built automatically from commit $env:COMMIT." --target $env:COMMIT --latest
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not create release $tag."
+            }
+          }
 
       - name: Bump version
         id: bump
