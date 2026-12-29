@@ -2,31 +2,47 @@ using LibVLCSharp.Shared;
 
 namespace SideHos.App.Services;
 
-/// <summary>Owns the single LibVLC instance shared by every video in the panel.</summary>
+/// <summary>
+/// Initializes the native LibVLC libraries once and creates one LibVLC instance
+/// per WinUI video surface. LibVLCSharp.WinUI binds a LibVLC instance to the
+/// swap chain of its VideoView, so each view needs its own instance.
+/// </summary>
 public sealed class PlaybackService : IDisposable
 {
-    private readonly LibVLC _libVlc;
-    private bool _disposed;
+    private static bool _initialized;
+    private static readonly object InitGate = new();
 
     public PlaybackService()
     {
-        LibVLCSharp.Shared.Core.Initialize();
-        _libVlc = new LibVLC(
-            "--no-video-title-show",
-            "--no-metadata-network-access",
-            "--network-caching=1200");
-    }
-
-    public LibVLC LibVlc => _libVlc;
-
-    public void Dispose()
-    {
-        if (_disposed)
+        if (_initialized)
         {
             return;
         }
 
-        _disposed = true;
-        _libVlc.Dispose();
+        lock (InitGate)
+        {
+            if (!_initialized)
+            {
+                LibVLCSharp.Shared.Core.Initialize();
+                _initialized = true;
+            }
+        }
+    }
+
+    public LibVLC CreateLibVlc(string[] swapChainOptions)
+    {
+        var options = new List<string>
+        {
+            "--no-video-title-show",
+            "--no-metadata-network-access",
+            "--network-caching=1200",
+        };
+        options.AddRange(swapChainOptions);
+        return new LibVLC(enableDebugLogs: false, options.ToArray());
+    }
+
+    public void Dispose()
+    {
+        // LibVLC instances are owned and disposed by their video items.
     }
 }

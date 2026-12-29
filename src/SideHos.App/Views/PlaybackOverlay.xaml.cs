@@ -1,39 +1,21 @@
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Media3D;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using SideHos.App.ViewModels;
 
 namespace SideHos.App.Views;
 
-/// <summary>Hover controls drawn over the video in a separate transparent window.</summary>
+/// <summary>Hover controls drawn over the WinUI video surface.</summary>
 public partial class PlaybackOverlay : UserControl
 {
     public PlaybackOverlay()
     {
         InitializeComponent();
-
-        ProgressSlider.AddHandler(
-            Thumb.DragStartedEvent,
-            new DragStartedEventHandler(OnSeekDragStarted));
-        ProgressSlider.AddHandler(
-            Thumb.DragCompletedEvent,
-            new DragCompletedEventHandler(OnSeekDragCompleted));
     }
 
-    private void OnSeekDragStarted(object sender, DragStartedEventArgs e)
-    {
-        (DataContext as VideoItemViewModel)?.BeginSeek();
-    }
-
-    private void OnSeekDragCompleted(object sender, DragCompletedEventArgs e)
-    {
-        (DataContext as VideoItemViewModel)?.EndSeek(ProgressSlider.Value);
-    }
-
-    private void Overlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void Overlay_Tapped(object sender, TappedRoutedEventArgs e)
     {
         if (e.Handled || (e.OriginalSource is DependencyObject source && IsInteractive(source)))
         {
@@ -41,6 +23,7 @@ public partial class PlaybackOverlay : UserControl
         }
 
         (DataContext as VideoItemViewModel)?.OpenMaximizedCommand.Execute(null);
+        e.Handled = true;
     }
 
     private bool IsInteractive(DependencyObject source)
@@ -48,14 +31,12 @@ public partial class PlaybackOverlay : UserControl
         DependencyObject? current = source;
         while (current is not null && !ReferenceEquals(current, this))
         {
-            if (current is ButtonBase or Thumb or Slider or TextBoxBase)
+            if (current is ButtonBase or Slider or TextBox)
             {
                 return true;
             }
 
-            current = current is Visual or Visual3D
-                ? VisualTreeHelper.GetParent(current)
-                : LogicalTreeHelper.GetParent(current);
+            current = VisualTreeHelper.GetParent(current);
         }
 
         return false;

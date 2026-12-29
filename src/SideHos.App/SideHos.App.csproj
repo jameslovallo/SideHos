@@ -1,31 +1,36 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UseWPF>true</UseWPF>
+    <UseWinUI>true</UseWinUI>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- UseWindowsForms pulls in the WindowsDesktop SDK. Keep its WPF markup
+         compiler out so the WinUI 3 XAML compiler handles every .xaml file. -->
+    <ImportFrameworkWinFXTargets>true</ImportFrameworkWinFXTargets>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <AssemblyName>SideHos</AssemblyName>
     <RootNamespace>SideHos.App</RootNamespace>
     <ApplicationIcon>Assets\SideHos.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Prefer32Bit>false</Prefer32Bit>
     <Version>1.0.0</Version>
     <Product>SideHos</Product>
     <AssemblyTitle>SideHos</AssemblyTitle>
     <Description>Reserve the right edge of your desktop for stacked video playback.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <!-- PerMonitorV2 lives in app.manifest for the WPF window; the WinForms
-         analyzer suggests a WinForms-only API that this app never calls. -->
-    <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- WPF and WinForms both define Application, UserControl, KeyEventArgs...;
-         keep WinForms out of implicit usings and reference it explicitly. -->
+    <!-- WinForms is kept only for the notification-area icon and display enumeration.
+         Keep it out of implicit usings so WinUI and WinForms types do not collide. -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
   </ItemGroup>
@@ -35,8 +40,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="LibVLCSharp.WinForms" Version="3.10.2" />
+    <PackageReference Include="LibVLCSharp.WinUI" Version="3.10.2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260317003" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.7175" />
   </ItemGroup>
 
   <ItemGroup>
@@ -44,16 +51,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Assets\ShowMo-*.ico">
+    <Content Include="Assets\*.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-  </ItemGroup>
-
-  <ItemGroup>
-    <Resource Include="Assets\SideHos.ico" />
-    <Resource Include="Assets\icon-64.png" />
-    <Resource Include="Assets\icon-128.png" />
-    <Resource Include="Assets\icon-256.png" />
+    <Content Include="Assets\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

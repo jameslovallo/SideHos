@@ -40,7 +40,7 @@ SideHos registers a real Windows **AppBar** with the shell. Maximized windows sh
 ## Requirements
 
 - Windows 10/11 x64
-- [.NET 11 SDK](https://dotnet.microsoft.com/) with the Windows Desktop workload (`net11.0-windows`)
+- [.NET 11 SDK](https://dotnet.microsoft.com/) with the Windows Desktop workload (`net11.0-windows`); the Windows App SDK and its build tools are restored from NuGet
 - Firefox 142 or newer for the extension
 - Optional: FFmpeg on `PATH` for automatic recording (the app can install it with WinGet, or set `SIDEHOS_FFMPEG` / `SHOWMO_FFMPEG` to `ffmpeg.exe`)
 - Optional: Node.js / `npx` for extension linting and packaging
@@ -51,7 +51,7 @@ SideHos registers a real Windows **AppBar** with the shell. Maximized windows sh
 SideHos.slnx                     Solution file
 src/
   SideHos.Core/                  Models, settings, validation, stream proxy and manifest rewriters (no UI deps)
-  SideHos.App/                   WPF panel, AppBar integration, LibVLC playback, local Kestrel bridge
+  SideHos.App/                   WinUI 3 panel, AppBar integration, LibVLC playback, local Kestrel bridge
 extension/                       Manifest V3 Firefox extension (popup, context menus, sender.js, and site-resolvers.js ported from ShowMo)
 tests/
   SideHos.Core.Tests/            xUnit tests for Core (validation, settings, proxy, rewriters, sessions)
@@ -110,7 +110,7 @@ npx --yes web-ext build --source-dir extension --artifacts-dir dist
 
 ## Using SideHos
 
-1. Start the SideHos desktop app. The panel appears on the right edge of the selected display and the title bar shows **Bridge ready** once the local bridge is listening.
+1. Start the SideHos desktop app. The panel appears on the right edge of the selected display with a header (settings cog on the left, close button on the right).
 2. Open a page with a video in Firefox, start playback, then click the SideHos toolbar button. The popup lists:
    - **Supported streams** found via network requests (`webRequest`), the page's `<video>`/`<source>` elements, the Resource Timing buffer, `.m3u8` playlists embedded in the page source, and — on supported cam-site room pages — the site-specific ShowMo resolver (for example, a Stripchat room resolves to its canonical edge master playlist even if the tab only loaded a `blob:` player). Only whole streams are shown: for live HLS it lists the verified master/media playlist (with a **LIVE** badge) rather than variant playlists or segment files, and direct files are listed only when the browser loaded them as media or the page embedded them in a `<video>` element.
    - On supported room pages, if the room is offline or private, the popup explains that instead of listing preview loops. If the resolver fails or cannot confirm the room, it falls back to the ordinary detected streams and shows a warning notice.
@@ -119,14 +119,15 @@ npx --yes web-ext build --source-dir extension --artifacts-dir dist
 3. Press **Add** on one video or **Add all**. The popup reports added, duplicate ("already in SideHos"), and rejected counts. Once added, the Firefox tab can be closed.
 
    You can also skip the popup: right-click a link and choose **Send link to SideHos**, or right-click a page or tab and choose **Send tab to SideHos**. The extension picks the stream automatically and SideHos uses the resolution that fits the sidebar video size. A notification shows the result.
-4. Playback happens in the SideHos panel. Hover a video card to show its controls: click the title to open the stream page in a new browser tab, use the heart to toggle automatic favorite recording, close the card, mute/unmute, or use **Record / Stop** for live HLS streams. Pre-recorded videos also show seek and play/pause controls. Click the video body to open it in the borderless **Maximized view** at the highest available quality; click another card to load it into the same maximized window.
-5. Open the gear button next to the **Add a stream** input for the combined **Favorites & settings** sidebar:
-   - **Window card** – panel width slider and display picker.
+4. Playback happens in the SideHos panel. Hover a video card to show its controls: click the title to open the stream page in a new browser tab, use the heart to add or remove a favorite, close the card, mute/unmute, or use **Record / Stop** for live HLS streams. Pre-recorded videos also show seek and play/pause controls. Click the video body to open it in the borderless **Maximized view** at the highest available quality; click another card to load it into the same maximized window, and click the same card again to close the maximized player.
+5. Open the gear button in the header for the combined **Favorites & settings** sidebar:
+   - **Display settings** – panel width slider and display picker.
    - **Recording settings** – polling frequency (default 2 minutes), default quality (default 720p) and recording directory (default `~/Videos/SideHos`; choose **Choose folder…** to pick another folder).
-   - **Favorites** – paste a room URL and press **Add**. Each favorite row has an on/off switch (auto-record when online), a quality picker (**Auto** = highest available, or pick 1080p/720p/480p; new favorites start at the default quality), a **REC** badge while recording, and a remove button. **Check now** runs a check immediately. Recording stops when a room goes offline or when you turn it off, change quality, or remove it. If FFmpeg is missing, use **Install with WinGet**.
-6. Press `Alt+F4` or minimize SideHos from the taskbar to hide it to the notification area, release the reserved desktop strip, and keep favorites running. Click the tray icon to restore and focus the panel. Right-click the tray icon and choose **Close app** to quit.
+   - **Favorite rooms** – add favorites with the heart on a stream card. Saving a favorite does not turn on recording; each row has an opt-in recording switch, a quality picker (**Auto** = highest available, or pick 1080p/720p/480p; new favorites start at the default quality), a **REC** badge while recording, and a remove button. **Check now** runs a check immediately. Recording stops when a room goes offline or when you turn it off, change quality, or remove it. If FFmpeg is missing, use **Install with WinGet**.
+   - Live favorites appear automatically in the **Favorites** section at the bottom of the main view, even when their recording switch is off. Close a favorite feed card or press its heart to remove the favorite.
+6. Press `Alt+F4`, the header close button, or minimize SideHos from the taskbar to hide it to the notification area, release the reserved desktop strip, and keep favorites running. Streams that are not recording pause while hidden; streams and favorites that are recording keep recording at the global or favorite-specified quality. Click the tray icon to restore and focus the panel; paused streams resume. Right-click the tray icon and choose **Close app** to quit.
 
-You can also add a stream by hand in the **Add a stream** input at the bottom. Direct files, `.m3u8`, and `.mpd` URLs are recognized by their URL extension; extension-less URLs fall back to `auto`, which LibVLC probes. Press `Enter` to add. Press `Esc` to close the sidebar when it is open.
+You can also add a stream by hand in the **Add a stream** input. It sits just below the last open stream and is shorter than the video cards. Direct files, `.m3u8`, and `.mpd` URLs are recognized by their URL extension; extension-less URLs fall back to `auto`, which LibVLC probes. Press `Enter` to add. Press `Esc` to close the sidebar when it is open.
 
 ## Settings
 
@@ -154,26 +155,26 @@ Favorites and recording settings are stored at `%APPDATA%\SideHos\favorites.json
   "defaultQuality": 720,
   "outputPath": "C:\\Users\\you\\Videos\\SideHos",
   "rooms": [
-    { "url": "https://chaturbate.com/example/", "quality": 720, "enabled": true }
+    { "url": "https://chaturbate.com/example/", "quality": 720, "enabled": false }
   ]
 }
 ```
 
-`quality` is `0` for Auto (highest available), or `1080`, `720`, `480`. `defaultQuality` sets the quality for new favorite rooms and Record/Stop cards and defaults to `720`. Poll interval choices are 30, 60, 120, or 300 seconds.
+`quality` is `0` for Auto (highest available), or `1080`, `720`, `480`. `enabled` is opt-in automatic recording: new favorites save with `false` and still show a live feed when online. `defaultQuality` sets the quality for new favorite rooms and Record/Stop cards and defaults to `720`. Poll interval choices are 30, 60, 120, or 300 seconds.
 
 ## Architecture
 
 ### Desktop app (`src/SideHos.App`)
 
-- **WPF + WinForms interop** – WPF provides the dark panel UI. Each video surface is a `LibVLCSharp.WinForms.VideoView` hosted in a `WindowsFormsHost`, cropped with `MediaPlayer.CropGeometry` to fill its frame (object-cover). Because native child HWNDs render above WPF, the video stack is collapsed while the sidebar is open. The borderless `MaximizedWindow` owns a separate highest-quality player and reuses the same window when the card selection changes.
+- **WinUI 3 UI** – the panel, video cards, hover controls, and settings sidebar use standard WinUI 3 controls (`Window`, `Grid`, `StackPanel`, `ScrollViewer`, `Button`, `TextBox`, `ComboBox`, `Slider`, `ToggleSwitch`, `ListView`, `Border`, and `FontIcon`) with thin styles and the Fluent dark theme. Each video surface is a `LibVLCSharp.Platforms.Windows.VideoView` (`SwapChainPanel`), cropped with `MediaPlayer.CropGeometry` to fill its frame (object-cover) inside a rounded `Border` that clips it to the card corners. Hover controls and error overlays are normal inline controls, so no overlay windows are needed. The borderless `MaximizedWindow` owns a separate highest-quality player, reuses the same window when the card selection changes, and closes when the active card is clicked again.
 - **`AppBarService`** – registers an `ABE_RIGHT` appbar via `SHAppBarMessage(ABM_NEW / ABM_QUERYPOS / ABM_SETPOS / ABM_REMOVE)` and re-queries when the shell sends `ABN_POSCHANGED`.
 - **`MainWindow`** – owns the appbar, keeps the window pinned to the reserved rectangle (intercepts `WM_WINDOWPOSCHANGING` and move/size/maximize `WM_SYSCOMMAND`s), reacts to DPI and display changes, and positions `MaximizedWindow` in the work area next to the panel (`GetMaximizedAreaPixels`). Closing or minimizing hides to the tray and releases the appbar; `RestoreFromTray` re-reserves the strip, shows the window, calls `Activate` + `SetForegroundWindow`, and refreshes the theme-aware tray icon on `WM_SETTINGCHANGE`/`WM_THEMECHANGED`. Window/taskbar icon switches between `ShowMo-Idle.ico`, `ShowMo-Recording-N.ico`, and `ShowMo-Recording-9plus.ico` from the active recording count (favorite rooms plus Record/Stop cards).
 - **`TrayIconService`** – WinForms `NotifyIcon` with **Open SideHos** and **Close app** menu items, left-click restore, ShowMo's theme-aware `ShowMo-Tray-Light.ico` / `ShowMo-Tray-Dark.ico` idle icon, and recording-count icons while recordings are active.
 - **`App`** – single-instance mutex plus ShowMo-style `Local\SideHos.Activate` event; a second launch signals the running app to restore from the tray and focus instead of showing a dialog.
 - **`DisplayService`** – enumerates monitors and computes scale with `GetScaleFactorForMonitor` (falling back to `GetDpiForMonitor`, then 1.0) so width stays consistent in DIPs at any display scaling.
-- **`PlaybackService`** – one shared `LibVLC` instance.
-- **`VideoItemViewModel`** – one `MediaPlayer` per card. LibVLC plays a local proxy URL; all player events are marshalled to the WPF dispatcher. Closing a card stops and disposes the player and revokes its proxy session.
-- **`MainViewModel` / `FavoriteRoomViewModel`** – queue, sidebar state, settings persistence, add-URL flow, playback coordination (pause-others and pause-all), favorite-heart toggling per card, card Record/Stop (direct HLS recording at the default quality), and favorites tracking: add/remove rooms, poll timer, online checks, auto-record start/stop on online/offline/enabled/quality changes, thumbnails, recording directory dropdown, FFmpeg detection and WinGet install, and `ActiveRecordings` for the tray/taskbar icon.
+- **`PlaybackService`** – initializes native LibVLC once and creates one `LibVLC` instance per WinUI video surface from the `VideoView` swap-chain options.
+- **`VideoItemViewModel`** – one `MediaPlayer` and `LibVLC` per video view, attached when the card's `VideoView` initializes and released when it unloads. LibVLC plays a local proxy URL; all player events are marshalled to the WinUI `DispatcherQueue`. Closing a card stops and disposes the player and revokes its proxy session.
+- **`MainViewModel` / `FavoriteRoomViewModel`** – queue, sidebar state, settings persistence, add-URL flow, playback coordination (pause-others and pause-all), favorite-heart add/remove per card, card Record/Stop (direct HLS recording at the default quality), and favorites tracking: poll timer, online checks, live favorite feed cards in the main view (shown even when auto-recording is off), opt-in auto-record start/stop on online/offline/enabled/quality changes, thumbnails, recording directory dropdown, FFmpeg detection and WinGet install, tray pause that keeps recording streams playing, and `ActiveRecordings` for the tray/taskbar icon.
 - **`LocalApiServer`** – embedded Kestrel bound only to `127.0.0.1` on ports `47831–47835` (first free port wins).
 
 ### Core (`src/SideHos.Core`)
@@ -298,7 +299,7 @@ Consumed by LibVLC, not by the extension. Any request carrying an `Origin` heade
 - **Custom headers** are limited to `X-*` headers captured by the extension, in addition to the dedicated cookies/referer/origin/user-agent/authorization fields.
 - **One panel per user session** – a mutex prevents a second instance; a second launch signals the running panel to restore from the tray and focus, then exits.
 - **Automatic recording depends on FFmpeg and site APIs.** Files are written only when `ffmpeg` is available (WinGet install, `PATH`, or `SIDEHOS_FFMPEG`/`SHOWMO_FFMPEG`). Encrypted HLS streams are not recorded. If remuxing fails, the downloaded HLS segments remain in the room folder. Changing quality stops an active recording, and the next check starts a new file at the selected height (Auto records the highest resolution). The card Record/Stop button records a direct HLS stream with the same pipeline at the default quality (720p by default) and stops when **Stop** is pressed or the card is closed.
-- **Windows only** (AppBar API, WPF, LibVLC WinForms host) and **Firefox only** (Manifest V3 with `moz-extension://` CORS allow-list).
+- **Windows only** (AppBar API, WinUI 3, LibVLC `SwapChainPanel` view, WinForms tray icon) and **Firefox only** (Manifest V3 with `moz-extension://` CORS allow-list).
 - **Panel lifetime** – videos are kept in memory only. Closing or minimizing hides SideHos to the tray and keeps favorites recording; quitting with **Close app** releases the appbar and stops recordings, and clears the video queue and stream sessions. Favorite rooms, default quality, output folder, and interval persist in `favorites.json`.
 
 ## Security notes
@@ -312,8 +313,8 @@ Consumed by LibVLC, not by the extension. Any request carrying an `Origin` heade
 
 ## Verification
 
-- `dotnet build SideHos.slnx` – 0 warnings, 0 errors (verified for this change on Linux with `-p:EnableWindowsTargeting=true`; the WPF assembly and XAML compile, but the Windows-only tray, appbar, WinForms `NotifyIcon`, focus, and FFmpeg/WinGet runtime paths were not run in that environment).
-- `dotnet test tests\SideHos.Core.Tests\SideHos.Core.Tests.csproj` — 196 passing tests. The favorites addition covers room URL parsing for all 11 sites, master-playlist variant parsing/selection, MOUFLON media-playlist parsing, and `favorites.json` persistence/normalization; existing tests cover settings persistence and clamping, URL validation, time formatting, proxy URL building/parsing, HLS/DASH rewriting, MOUFLON decryption and proxy playlist rewriting, stream proxy behavior (headers, ranges, redirects, header scoping), and session registry.
+- `dotnet build SideHos.slnx` – builds the WinUI 3 app on Windows with the .NET 11 SDK. In this Linux environment the packages restored and the app's C# compiled against the real WinUI 3 and LibVLCSharp.WinUI assemblies using temporary XAML stubs (the WinUI XAML compiler itself is a Windows executable), and the XAML was checked statically for parse errors, handlers, bindings, and resources; the full Windows build and runtime UI were not run here.
+- `dotnet test tests\SideHos.Core.Tests\SideHos.Core.Tests.csproj` — 206 passing tests. The favorites addition covers room URL parsing for all 11 sites, master-playlist variant parsing/selection, MOUFLON media-playlist parsing, and `favorites.json` persistence/normalization; existing tests cover settings persistence and clamping, URL validation, time formatting, proxy URL building/parsing, HLS/DASH rewriting, MOUFLON decryption and proxy playlist rewriting, stream proxy behavior (headers, ranges, redirects, header scoping), and session registry.
 - `node tests\extension\extension-logic.test.mjs` — playlist parsing, probe/enrichment, variant/segment pruning, page-source extraction, whole-stream/chunk filtering (DOM, media-load, XHR/fetch and Resource Timing evidence), Stripchat `__PRELOADED_STATE__` extraction and master URL construction, stale SPA state rejection, observed-HLS fallback, CDN URL canonicalisation, offline/private resolver statuses, authoritative resolver candidate suppression with error/not-found fallback, and background segment classification tests (no dependencies; uses Node's `vm` with stubbed browser APIs).
 - Live Stripchat checks: in real Twilight with the extension loaded, `content.js` extracted `__PRELOADED_STATE__` and the resolver returned the canonical edge master playlist (both with inline scan state and by fetching the room page), and the master playlist returned HTTP 200 from the extension context. The popup pipeline reduced 80 preview candidates to one `LIVE` master, and SideHos's `StreamProxy` plus LibVLC played live Stripchat streams for 5+ seconds with decrypted MOUFLON variant, init, and media segments fetched successfully through the proxy. Adding the canonical Stripchat master through the real SideHos API reported `isPlaying=true` with no error for 6+ seconds.
 - Regression checks for the reported Stripchat room-page failures: `ping.m3u8` health-check candidates are filtered out, leading unread counts such as `(7)` are stripped from the fallback title, the Stripchat listing fallback uses the accepted `limit=50` page size, stale state from SPA room-to-room navigation is ignored, background captures are scoped to the current SPA page URL, low-latency/variant URLs canonicalise to the standard master, and inconclusive resolver results fall back to captured streams. Verified in real Twilight that `Premium_destruction` resolves to its canonical master and shows one stream in the popup, and that SPA navigation from `Premium_destruction` to `Creamykat` reports the current room's state and keeps only `Creamykat`'s captured traffic; both rooms' canonical masters load without error in the SideHos app.

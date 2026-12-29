@@ -1,9 +1,8 @@
 <UserControl x:Class="SideHos.App.Views.PlaybackOverlay"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Focusable="False">
-    <!-- Shown in a transparent window over the video only while the pointer is on it. -->
-    <Grid Background="#01000000" MouseLeftButtonDown="Overlay_MouseLeftButtonDown">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Hover controls drawn over the WinUI SwapChainPanel video surface. -->
+    <Grid Background="#01000000" Tapped="Overlay_Tapped">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -23,7 +22,7 @@
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Left"
                     Command="{Binding OpenPageCommand}"
-                    ToolTip="{Binding SourceUrl}">
+                    ToolTipService.ToolTip="{Binding SourceUrl}">
                 <TextBlock Text="{Binding Title}"
                            FontSize="13"
                            FontWeight="SemiBold"
@@ -37,33 +36,21 @@
                     Padding="0"
                     Margin="6,0,0,0"
                     Command="{Binding ToggleFavoriteCommand}"
-                    ToolTip="Toggle automatic favorite recording">
-                <TextBlock Text="{Binding FavoriteGlyph}"
-                           FontFamily="{StaticResource IconFont}"
-                           FontSize="14">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Foreground" Value="{StaticResource WhiteBrush}" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsFavorite}" Value="True">
-                                    <Setter Property="Foreground" Value="{StaticResource DangerStrongBrush}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
+                    ToolTipService.ToolTip="Add or remove favorite">
+                <FontIcon Glyph="{Binding FavoriteGlyph}" FontSize="14" />
             </Button>
             <Button Grid.Column="2"
-                    Style="{StaticResource WindowCloseButtonStyle}"
+                    Style="{StaticResource OverlayButtonStyle}"
                     Width="28"
                     Height="28"
-                    FontSize="11"
+                    Padding="0"
                     Background="#99000000"
                     Foreground="{StaticResource WhiteBrush}"
                     Margin="6,0,0,0"
-                    Content="&#xE8BB;"
                     Command="{Binding CloseCommand}"
-                    ToolTip="Close video" />
+                    ToolTipService.ToolTip="Close video">
+                <FontIcon Glyph="&#xE8BB;" FontSize="11" />
+            </Button>
         </Grid>
 
         <!-- Seek row (hidden for live streams) -->
@@ -84,16 +71,14 @@
                            Foreground="{StaticResource WhiteBrush}"
                            VerticalAlignment="Center"
                            MinWidth="34" />
-                <Slider x:Name="ProgressSlider"
-                        Grid.Column="1"
+                <Slider Grid.Column="1"
                         Margin="6,0"
-                        Style="{StaticResource SideHosSliderStyle}"
                         Minimum="0"
                         Maximum="{Binding ProgressMaximum}"
                         Value="{Binding PositionSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                         IsEnabled="{Binding CanSeek}"
                         VerticalAlignment="Center"
-                        ToolTip="Seek" />
+                        ToolTipService.ToolTip="Seek" />
                 <TextBlock Grid.Column="2"
                            Text="{Binding DurationText}"
                            FontSize="11"
@@ -115,26 +100,15 @@
                     Style="{StaticResource AccentRoundButtonStyle}"
                     Content="{Binding PlayPauseGlyph}"
                     Command="{Binding TogglePlayCommand}"
-                    ToolTip="Play or pause"
+                    ToolTipService.ToolTip="Play or pause"
                     Visibility="{Binding ShowPlayPauseButton, Converter={StaticResource BoolToVis}}" />
             <Button Grid.Column="0"
                     Style="{StaticResource OverlayButtonStyle}"
                     Command="{Binding ToggleRecordCommand}"
-                    ToolTip="{Binding RecordingStatus}"
+                    ToolTipService.ToolTip="{Binding RecordingStatus}"
                     Visibility="{Binding ShowRecordButton, Converter={StaticResource BoolToVis}}">
                 <StackPanel Orientation="Horizontal">
-                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0">
-                        <Ellipse.Style>
-                            <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="{StaticResource DangerStrongBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsRecording}" Value="True">
-                                        <Setter Property="Fill" Value="{StaticResource WhiteBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Ellipse.Style>
-                    </Ellipse>
+                    <Ellipse Width="8" Height="8" Fill="{StaticResource DangerStrongBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                     <TextBlock Text="{Binding RecordLabel}"
                                FontSize="12"
                                FontWeight="SemiBold"
@@ -147,11 +121,9 @@
                     Width="28"
                     Height="28"
                     Padding="0"
-                    FontFamily="{StaticResource IconFont}"
-                    FontSize="13"
                     Content="{Binding MuteGlyph}"
                     Command="{Binding ToggleMuteCommand}"
-                    ToolTip="Mute or unmute" />
+                    ToolTipService.ToolTip="Mute or unmute" />
         </Grid>
     </Grid>
 </UserControl>

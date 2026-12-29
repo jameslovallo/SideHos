@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
-using System.Windows;
-using System.Windows.Threading;
+using Microsoft.UI.Dispatching;
 using LibVLCSharp.Shared;
 using SideHos.App.Services;
 using SideHos.Core.Formatting;
@@ -12,7 +11,7 @@ namespace SideHos.App.ViewModels;
 
 /// <summary>
 /// State and controls for one video in the stack. All LibVLC callbacks are
-/// marshalled onto the WPF dispatcher before touching bound properties.
+/// marshalled onto the WinUI dispatcher before touching bound properties.
 /// </summary>
 public sealed class VideoItemViewModel : ObservableObject, IDisposable
 {
@@ -27,8 +26,9 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     private readonly StreamSessionRegistry _registry;
     private readonly StreamSession _session;
     private readonly string _proxyUrl;
-    private readonly Dispatcher _dispatcher;
-    private readonly MediaPlayer _player;
+    private readonly DispatcherQueue _dispatcher;
+    private LibVLC? _libVlc;
+    private MediaPlayer? _player;
     private readonly bool? _isLiveHint;
     private readonly Action<VideoItemViewModel>? _toggleFavorite;
     private readonly Action<VideoItemViewModel>? _toggleRecord;
@@ -68,7 +68,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     {
         _playback = playback;
         _registry = registry;
-        _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        _dispatcher = DispatcherQueue.GetForCurrentThread()
+            ?? throw new InvalidOperationException("SideHos must create videos on its UI thread.");
         _toggleFavorite = toggleFavorite;
         _toggleRecord = toggleRecord;
         _openMaximized = openMaximized;
@@ -94,26 +95,12 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         try
         {
             _proxyUrl = new ProxyUrlBuilder(apiBaseUrl).Build(_session, request.Url);
-            _player = new MediaPlayer(playback.LibVlc)
-            {
-                Volume = _volume,
-                Mute = false,
-            };
         }
         catch
         {
             registry.Remove(_session.Token);
             throw;
         }
-
-        _player.Playing += OnPlaying;
-        _player.Paused += OnPaused;
-        _player.Stopped += OnStopped;
-        _player.EndReached += OnEndReached;
-        _player.EncounteredError += OnEncounteredError;
-        _player.Buffering += OnBuffering;
-        _player.TimeChanged += OnTimeChanged;
-        _player.LengthChanged += OnLengthChanged;
 
         TogglePlayCommand = new RelayCommand(TogglePlay);
         ToggleMuteCommand = new RelayCommand(ToggleMute);
@@ -144,7 +131,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     public NormalizedVideoRequest Request { get; }
     public bool Autoplay { get; }
 
-    public MediaPlayer MediaPlayer => _player;
+    public MediaPlayer? MediaPlayer => _player;
     public StreamSession Session => _session;
 
     public RelayCommand TogglePlayCommand { get; }
@@ -359,15 +346,15 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (!_disposed)
+            if (!_disposed && _player is { } player)
             {
                 try
                 {
-                    _player.Volume = clamped;
+                    player.Volume = clamped;
                     if (clamped > 0 && IsMuted)
                     {
                         IsMuted = false;
-                        _player.Mute = false;
+                        player.Mute = false;
                     }
                 }
                 catch (Exception)
@@ -394,13 +381,109 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         _session.TargetHeight = heightPixels;
     }
 
-    /// <summary>Called by the video card once its native video surface is attached.</summary>
-    public void AttachView()
+    /// <summary>
+    /// Called by the WinUI video card once its VideoView swap chain is ready.
+    /// Each view gets its own LibVLC instance bound to that swap chain.
+    /// </summary>
+    public void AttachView(string[] swapChainOptions)
     {
-        _viewReady = true;
-        if (Autoplay && !_started && !_disposed)
+        if (_disposed || _viewReady)
         {
-            StartPlayback();
+            return;
+        }
+
+        try
+        {
+            _libVlc = _playback.CreateLibVlc(swapChainOptions);
+            var player = new MediaPlayer(_libVlc)
+            {
+                Volume = _volume,
+                Mute = false,
+            };
+            _player = player;
+            player.Playing += OnPlaying;
+            player.Paused += OnPaused;
+            player.Stopped += OnStopped;
+            player.EndReached += OnEndReached;
+            player.EncounteredError += OnEncounteredError;
+            player.Buffering += OnBuffering;
+            player.TimeChanged += OnTimeChanged;
+            player.LengthChanged += OnLengthChanged;
+            _viewReady = true;
+
+            if (Autoplay && !_started && !_disposed)
+            {
+                StartPlayback();
+            }
+        }
+        catch (Exception ex)
+        {
+            SetError($"Playback could not start. {ex.Message}");
+        }
+    }
+
+    /// <summary>Releases the player and LibVLC instance when its WinUI VideoView unloads.</summary>
+    public void DetachView()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _viewReady = false;
+        _started = false;
+        _pausedForTray = false;
+        _pausedForMaximized = false;
+        ReleasePlayer();
+        IsStarting = false;
+        IsBuffering = false;
+        IsPlaying = false;
+        IsPaused = false;
+    }
+
+    private void ReleasePlayer()
+    {
+        var player = _player;
+        _player = null;
+        if (player is not null)
+        {
+            player.Playing -= OnPlaying;
+            player.Paused -= OnPaused;
+            player.Stopped -= OnStopped;
+            player.EndReached -= OnEndReached;
+            player.EncounteredError -= OnEncounteredError;
+            player.Buffering -= OnBuffering;
+            player.TimeChanged -= OnTimeChanged;
+            player.LengthChanged -= OnLengthChanged;
+
+            try
+            {
+                player.Stop();
+            }
+            catch (Exception)
+            {
+                // Player may already be stopped.
+            }
+
+            try
+            {
+                player.Dispose();
+            }
+            catch (Exception)
+            {
+                // Native teardown is best-effort.
+            }
+        }
+
+        var libVlc = _libVlc;
+        _libVlc = null;
+        try
+        {
+            libVlc?.Dispose();
+        }
+        catch (Exception)
+        {
+            // LibVLC disposal is best-effort.
         }
     }
 
@@ -428,7 +511,10 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
             var w = Math.Max(1, (int)Math.Round(width));
             var h = Math.Max(1, (int)Math.Round(height));
             var divisor = GreatestCommonDivisor(w, h);
-            _player.CropGeometry = $"{w / divisor}:{h / divisor}";
+            if (_player is { } player)
+            {
+                player.CropGeometry = $"{w / divisor}:{h / divisor}";
+            }
         }
         catch (Exception)
         {
@@ -462,7 +548,13 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         _pausedForMaximized = true;
         try
         {
-            _player.SetPause(true);
+            if (_player is not { } player)
+            {
+                _pausedForMaximized = false;
+                return;
+            }
+
+            player.SetPause(true);
         }
         catch (Exception)
         {
@@ -480,7 +572,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         _pausedForMaximized = false;
         try
         {
-            _player.SetPause(false);
+            _player?.SetPause(false);
         }
         catch (Exception)
         {
@@ -517,14 +609,19 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (_player is not { } player)
+            {
+                return;
+            }
+
             if (IsPlaying || IsBuffering || IsStarting)
             {
-                _player.SetPause(true);
+                player.SetPause(true);
             }
             else if (IsPaused)
             {
                 PlaybackRequested?.Invoke(this, EventArgs.Empty);
-                _player.SetPause(false);
+                player.SetPause(false);
             }
             else
             {
@@ -540,7 +637,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     /// <summary>Pauses a playing video when the panel hides to the tray so it can resume on restore.</summary>
     public void PauseForTray()
     {
-        if (_disposed || _pausedForTray || HasError || IsEnded || IsPaused)
+        // A stream that is recording keeps playing while the panel is in the tray.
+        if (_disposed || _pausedForTray || IsRecording || HasError || IsEnded || IsPaused)
         {
             return;
         }
@@ -553,7 +651,13 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         _pausedForTray = true;
         try
         {
-            _player.SetPause(true);
+            if (_player is not { } player)
+            {
+                _pausedForTray = false;
+                return;
+            }
+
+            player.SetPause(true);
         }
         catch (Exception)
         {
@@ -579,7 +683,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         {
             // Do not raise PlaybackRequested here; resuming several videos must
             // not make the pause-others coordination pause each other.
-            _player.SetPause(false);
+            _player?.SetPause(false);
         }
         catch (Exception ex)
         {
@@ -599,7 +703,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         {
             try
             {
-                _player.SetPause(true);
+                _player?.SetPause(true);
             }
             catch (Exception)
             {
@@ -624,7 +728,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
 
     private void StartPlayback()
     {
-        if (_disposed || !_viewReady)
+        if (_disposed || !_viewReady || _player is not { } player || _libVlc is not { } libVlc)
         {
             return;
         }
@@ -653,9 +757,9 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
 
         try
         {
-            using var media = new Media(_playback.LibVlc, new Uri(_proxyUrl));
+            using var media = new Media(libVlc, new Uri(_proxyUrl));
             media.AddOption(":no-video-title-show");
-            if (!_player.Play(media))
+            if (!player.Play(media))
             {
                 SetError("This stream could not be opened.");
             }
@@ -670,7 +774,10 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     {
         try
         {
-            _player.Time = (long)Math.Round(seconds * 1000);
+            if (_player is { } player)
+            {
+                player.Time = (long)Math.Round(seconds * 1000);
+            }
         }
         catch (Exception)
         {
@@ -711,7 +818,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
 
     private void ToggleMute()
     {
-        if (_disposed)
+        if (_disposed || _player is not { } player)
         {
             return;
         }
@@ -719,7 +826,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         try
         {
             var muted = !IsMuted;
-            _player.Mute = muted;
+            player.Mute = muted;
             IsMuted = muted;
         }
         catch (Exception)
@@ -797,19 +904,19 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (_dispatcher.CheckAccess())
+        if (_dispatcher.HasThreadAccess)
         {
             action();
         }
         else
         {
-            _dispatcher.BeginInvoke(DispatcherPriority.DataBind, new Action(() =>
+            _dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () =>
             {
                 if (!_disposed)
                 {
                     action();
                 }
-            }));
+            });
         }
     }
 
@@ -821,7 +928,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         IsEnded = false;
         IsPaused = false;
         IsPlaying = true;
-        var lengthMs = _player.Length;
+        var lengthMs = _player?.Length ?? 0;
         if (lengthMs > 0)
         {
             SetDuration(lengthMs / 1000.0);
@@ -932,34 +1039,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
-
-        _player.Playing -= OnPlaying;
-        _player.Paused -= OnPaused;
-        _player.Stopped -= OnStopped;
-        _player.EndReached -= OnEndReached;
-        _player.EncounteredError -= OnEncounteredError;
-        _player.Buffering -= OnBuffering;
-        _player.TimeChanged -= OnTimeChanged;
-        _player.LengthChanged -= OnLengthChanged;
-
-        try
-        {
-            _player.Stop();
-        }
-        catch (Exception)
-        {
-            // Player may already be stopped.
-        }
-
-        try
-        {
-            _player.Dispose();
-        }
-        catch (Exception)
-        {
-            // Native teardown is best-effort during shutdown.
-        }
-
+        _viewReady = false;
+        ReleasePlayer();
         _registry.Remove(_session.Token);
     }
 }

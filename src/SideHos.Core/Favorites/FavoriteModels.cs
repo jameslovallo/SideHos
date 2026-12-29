@@ -27,14 +27,18 @@ public sealed class StreamInfo
     public List<HlsVariant> Variants { get; init; } = [];
 }
 
-public readonly record struct RoomCheckResult(bool Online, uint Height);
+public readonly record struct RoomCheckResult(bool Online, uint Height)
+{
+    /// <summary>Master or media playlist URL for live playback in the main view.</summary>
+    public string PlaybackUrl { get; init; } = string.Empty;
+}
 
 /// <summary>A favorite room as saved by the app.</summary>
 public sealed record FavoriteRoomSettings
 {
     public string Url { get; init; } = string.Empty;
     public uint Quality { get; init; }
-    public bool Enabled { get; init; } = true;
+    public bool Enabled { get; init; }
 }
 
 /// <summary>Favorites, recording output folder, and poll interval settings.</summary>

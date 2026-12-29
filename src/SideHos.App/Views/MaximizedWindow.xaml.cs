@@ -1,55 +1,62 @@
 using System.ComponentModel;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
+using LibVLCSharp.Platforms.Windows;
 using SideHos.App.Services;
 using SideHos.App.ViewModels;
-using WinFormsVideoView = LibVLCSharp.WinForms.VideoView;
+using Windows.Graphics;
+using WinRT.Interop;
 
 namespace SideHos.App.Views;
 
 /// <summary>
-/// Borderless player that fills the desktop area next to the side panel. It
-/// plays its own copy of the selected stream at the highest available quality
-/// and reuses the same window when the user picks another sidebar video.
+/// Borderless WinUI 3 player that fills the desktop area next to the side panel.
+/// It plays its own copy of the selected stream at the highest available quality
+/// and reuses the same window and VideoView when the selection changes.
 /// </summary>
 public partial class MaximizedWindow : Window
 {
     private readonly MainWindow _mainWindow;
+    private readonly IntPtr _hwnd;
     private VideoItemViewModel? _video;
-    private WinFormsVideoView? _videoView;
-    private Window? _chromeWindow;
-    private MaximizedOverlay? _chrome;
-    private IntPtr _hwnd;
-    private IntPtr _chromeHwnd;
-    private RECT _area;
+    private string[]? _swapChainOptions;
+    private bool _videoViewReady;
 
     public MaximizedWindow(MainWindow mainWindow)
     {
         _mainWindow = mainWindow;
         InitializeComponent();
-        Owner = mainWindow;
-        SourceInitialized += OnSourceInitialized;
+        _hwnd = WindowNative.GetWindowHandle(this);
+
+        if (mainWindow.WindowHandle != IntPtr.Zero)
+        {
+            NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWLP_HWNDPARENT, mainWindow.WindowHandle);
+        }
+
+        AppWindow.Title = "SideHos";
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsResizable = false;
+            presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
+            presenter.IsAlwaysOnTop = true;
+        }
+
+        Closed += Window_Closed;
     }
 
     /// <summary>True while this window holds a live player for the selected card.</summary>
     public bool HasVideo => _video is not null;
 
-    private void OnSourceInitialized(object? sender, EventArgs e)
-    {
-        _hwnd = new WindowInteropHelper(this).Handle;
-        UpdateBounds();
-    }
-
-    private void Window_Loaded(object sender, RoutedEventArgs e)
+    private void Root_Loaded(object sender, RoutedEventArgs e)
     {
         UpdateBounds();
-        EnsureChromeWindow();
         UpdateCropGeometry();
     }
 
-    private void Window_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCropGeometry();
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCropGeometry();
 
     /// <summary>Locks this window to the work area next to the side panel, in physical pixels.</summary>
     public void UpdateBounds()
@@ -65,16 +72,14 @@ public partial class MaximizedWindow : Window
             return;
         }
 
-        _area = area;
-        NativeMethods.SetWindowPos(
-            _hwnd,
-            IntPtr.Zero,
-            area.Left,
-            area.Top,
-            area.Width,
-            area.Height,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
-        PositionChrome();
+        try
+        {
+            AppWindow.MoveAndResize(new RectInt32(area.Left, area.Top, area.Width, area.Height));
+        }
+        catch
+        {
+            // Keep the current bounds if the presenter rejects the move.
+        }
     }
 
     /// <summary>Switches the maximized frame to a new highest-quality player instance.</summary>
@@ -82,31 +87,36 @@ public partial class MaximizedWindow : Window
     {
         DetachVideo();
         _video = video;
-        DataContext = video;
-        if (_chrome is not null)
+        Root.DataContext = video;
+        video.PropertyChanged += OnVideoPropertyChanged;
+        AttachToViewModel();
+    }
+
+    private void VideoView_Initialized(object? sender, InitializedEventArgs e)
+    {
+        _swapChainOptions = e.SwapChainOptions;
+        _videoViewReady = true;
+        AttachToViewModel();
+    }
+
+    private void AttachToViewModel()
+    {
+        if (_video is null || !_videoViewReady || _swapChainOptions is null)
         {
-            _chrome.DataContext = video;
+            return;
         }
 
+        _video.AttachView(_swapChainOptions);
         try
         {
-            var videoView = new WinFormsVideoView
-            {
-                Dock = System.Windows.Forms.DockStyle.Fill,
-                BackColor = System.Drawing.Color.Black,
-                MediaPlayer = video.MediaPlayer,
-            };
-
-            _videoView = videoView;
-            VideoHost.Child = videoView;
-            video.PropertyChanged += OnVideoPropertyChanged;
-            UpdateCropGeometry();
-            video.AttachView();
+            VideoView.MediaPlayer = _video.MediaPlayer;
         }
         catch
         {
-            // The error overlay shows the player error if the surface cannot be attached.
+            // The error overlay shows the player error if the view cannot attach.
         }
+
+        UpdateCropGeometry();
     }
 
     private void OnVideoPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -128,113 +138,27 @@ public partial class MaximizedWindow : Window
         _video.SetCropGeometry(Root.ActualWidth, Root.ActualHeight);
     }
 
-    private void EnsureChromeWindow()
-    {
-        if (_chromeWindow is not null)
-        {
-            return;
-        }
-
-        var overlay = new MaximizedOverlay { DataContext = _video };
-        overlay.CloseRequested += OnChromeCloseRequested;
-
-        var window = new Window
-        {
-            WindowStyle = WindowStyle.None,
-            AllowsTransparency = true,
-            Background = Brushes.Transparent,
-            ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false,
-            ShowActivated = false,
-            Focusable = false,
-            WindowStartupLocation = WindowStartupLocation.Manual,
-            Owner = this,
-            Content = overlay,
-        };
-        window.SourceInitialized += OnChromeSourceInitialized;
-        window.KeyDown += OnChromeKeyDown;
-
-        _chrome = overlay;
-        _chromeWindow = window;
-        window.Show();
-    }
-
-    private void OnChromeSourceInitialized(object? sender, EventArgs e)
-    {
-        if (_chromeWindow is not null)
-        {
-            _chromeHwnd = new WindowInteropHelper(_chromeWindow).Handle;
-        }
-
-        PositionChrome();
-    }
-
-    private void PositionChrome()
-    {
-        if (_chromeHwnd == IntPtr.Zero || _area.IsEmpty)
-        {
-            return;
-        }
-
-        NativeMethods.SetWindowPos(
-            _chromeHwnd,
-            IntPtr.Zero,
-            _area.Left,
-            _area.Top,
-            _area.Width,
-            _area.Height,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
-    }
-
-    private void OnChromeCloseRequested(object? sender, EventArgs e) => Close();
-
-    private void OnChromeKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape)
-        {
-            Close();
-            e.Handled = true;
-        }
-    }
-
     private void DetachVideo()
     {
         var video = _video;
-        var videoView = _videoView;
+        var videoView = VideoView;
         _video = null;
-        _videoView = null;
 
         if (video is not null)
         {
             video.PropertyChanged -= OnVideoPropertyChanged;
         }
 
-        if (videoView is not null)
+        try
         {
-            try
-            {
-                VideoHost.Child = null;
-            }
-            catch
-            {
-                // Best effort while switching videos.
-            }
-
-            try
-            {
-                videoView.Dispose();
-            }
-            catch
-            {
-                // Best effort while switching videos.
-            }
+            videoView.MediaPlayer = null;
+        }
+        catch
+        {
+            // Best effort while switching videos.
         }
 
-        DataContext = null;
-        if (_chrome is not null)
-        {
-            _chrome.DataContext = null;
-        }
+        Root.DataContext = null;
 
         if (video is not null)
         {
@@ -249,51 +173,19 @@ public partial class MaximizedWindow : Window
         }
     }
 
-    private void Window_KeyDown(object sender, KeyEventArgs e)
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void EscapeAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (e.Key == Key.Escape)
-        {
-            Close();
-            e.Handled = true;
-        }
+        Close();
+        args.Handled = true;
     }
 
-    private void Window_Closed(object? sender, EventArgs e)
+    private void Window_Closed(object sender, WindowEventArgs args)
     {
-        SourceInitialized -= OnSourceInitialized;
-        CloseChromeWindow();
+        Closed -= Window_Closed;
         DetachVideo();
-    }
-
-    private void CloseChromeWindow()
-    {
-        var window = _chromeWindow;
-        var overlay = _chrome;
-        _chromeWindow = null;
-        _chrome = null;
-        _chromeHwnd = IntPtr.Zero;
-
-        if (overlay is not null)
-        {
-            overlay.CloseRequested -= OnChromeCloseRequested;
-            overlay.DataContext = null;
-        }
-
-        if (window is null)
-        {
-            return;
-        }
-
-        window.SourceInitialized -= OnChromeSourceInitialized;
-        window.KeyDown -= OnChromeKeyDown;
-        try
-        {
-            window.Content = null;
-            window.Close();
-        }
-        catch
-        {
-            // The owned window may already be closing with its owner.
-        }
+        _swapChainOptions = null;
+        _videoViewReady = false;
     }
 }

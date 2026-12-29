@@ -189,14 +189,43 @@ public sealed class SiteResolver : IDisposable
 
     public async Task<RoomCheckResult> CheckRoomAsync(RoomInfo room, uint targetHeight, CancellationToken ct = default)
     {
-        var variants = await GetVariantsAsync(room, ct);
+        var stream = await ResolveAsync(room, ct);
+        var variants = stream.Variants;
+        if (variants.Count == 0 && !string.IsNullOrWhiteSpace(stream.PlaylistUrl))
+        {
+            try
+            {
+                var text = await GetTextAsync(stream.PlaylistUrl, room.Url, null, null, null, ct);
+                if (text.TrimStart().StartsWith("#EXTM3U", StringComparison.Ordinal))
+                {
+                    variants = ParseMasterPlaylist(text, stream.PlaylistUrl);
+                    if (variants.Count == 0 && text.Contains("#EXTINF", StringComparison.Ordinal))
+                    {
+                        variants.Add(new HlsVariant { Url = stream.PlaylistUrl });
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                variants = [];
+            }
+        }
+
         if (variants.Count == 0)
         {
             return new RoomCheckResult(false, 0);
         }
 
         var selected = SelectVariant(variants, targetHeight) ?? variants[0];
-        return new RoomCheckResult(true, selected.Height);
+        // Keep a master playlist URL so the player/proxy can adapt the live feed quality.
+        var playbackUrl = !string.IsNullOrWhiteSpace(stream.PlaylistUrl)
+            ? stream.PlaylistUrl
+            : (SelectVariant(variants, 0) ?? selected).Url;
+        return new RoomCheckResult(true, selected.Height) { PlaybackUrl = playbackUrl };
     }
 
     public async Task<string?> GetThumbnailAsync(RoomInfo room, CancellationToken ct = default)

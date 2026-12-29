@@ -1,5 +1,7 @@
-﻿using System.Windows;
-using System.Windows.Threading;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using SideHos.App.Services;
 using SideHos.App.ViewModels;
 using SideHos.Core.Settings;
@@ -16,20 +18,28 @@ public partial class App : Application
     private Thread? _activateThread;
     private bool _ownsMutex;
     private bool _isExiting;
+    private bool _cleanedUp;
+    private DispatcherQueue? _dispatcherQueue;
     private PlaybackService? _playbackService;
     private MainViewModel? _viewModel;
     private MainWindow? _window;
 
-    protected override void OnStartup(StartupEventArgs e)
+    public App()
     {
-        base.OnStartup(e);
+        InitializeComponent();
+        UnhandledException += OnUnhandledException;
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        base.OnLaunched(args);
+        _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
 
         _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
         _ownsMutex = createdNew;
         if (!createdNew)
         {
-            // ShowMo-style single instance: signal the running SideHos to
-            // restore from the tray and take focus instead of showing a dialog.
+            // Single instance: signal the running SideHos to restore from the tray and take focus.
             try
             {
                 using var activate = EventWaitHandle.OpenExisting(ActivateEventName);
@@ -48,11 +58,9 @@ public partial class App : Application
                 }
             }
 
-            Shutdown();
+            Exit();
             return;
         }
-
-        DispatcherUnhandledException += OnDispatcherUnhandledException;
 
         try
         {
@@ -62,8 +70,8 @@ public partial class App : Application
 
             var window = new MainWindow(_viewModel);
             _window = window;
-            MainWindow = window;
-            window.Show();
+            window.Closed += OnMainWindowClosed;
+            window.Activate();
 
             _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
             _activateThread = new Thread(() =>
@@ -83,13 +91,13 @@ public partial class App : Application
                             break;
                         }
 
-                        Dispatcher.BeginInvoke(new Action(() =>
+                        _dispatcherQueue?.TryEnqueue(() =>
                         {
                             if (!_isExiting)
                             {
                                 _window?.RestoreFromTray();
                             }
-                        }));
+                        });
                     }
                 }
                 catch (ObjectDisposedException)
@@ -105,29 +113,43 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
+            NativeMethods.MessageBoxW(
+                IntPtr.Zero,
                 $"SideHos could not start.\n\n{ex.Message}",
                 "SideHos",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
-            Shutdown(1);
+                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            Cleanup();
+            Exit();
         }
     }
 
-    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
-        MessageBox.Show(
-            $"SideHos hit an unexpected problem and needs to close.\n\n{e.Exception.Message}",
+        NativeMethods.MessageBoxW(
+            IntPtr.Zero,
+            $"SideHos hit an unexpected problem and needs to close.\n\n{e.Exception?.Message}",
             "SideHos",
-            MessageBoxButton.OK,
-            MessageBoxImage.Error);
+            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
         e.Handled = true;
-        Shutdown(1);
+        _isExiting = true;
+        _window?.CloseForExit();
+        Cleanup();
     }
 
-    protected override void OnExit(ExitEventArgs e)
+    private void OnMainWindowClosed(object sender, WindowEventArgs args)
     {
         _isExiting = true;
+        Cleanup();
+    }
+
+    private void Cleanup()
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _cleanedUp = true;
         try
         {
             _activateEvent?.Set();
@@ -172,7 +194,5 @@ public partial class App : Application
 
         _instanceMutex?.Dispose();
         _instanceMutex = null;
-
-        base.OnExit(e);
     }
 }
