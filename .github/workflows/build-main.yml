@@ -1,0 +1,82 @@
+name: Build SideHos
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Version bump commits are made by the bot with [skip ci]; this is a second guard.
+    if: ${{ github.actor != 'github-actions[bot]' }}
+    runs-on: windows-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Build app
+        run: dotnet build src/SideHos.App/SideHos.App.csproj -c Release -p:Platform=x64
+
+      - name: Bump version
+        id: bump
+        shell: pwsh
+        run: |
+          $path = 'src/SideHos.App/SideHos.App.csproj'
+          $content = Get-Content -Path $path -Raw
+          $match = [regex]::Match($content, '<Version>(\d+)\.(\d+)\.(\d+)</Version>')
+          if (-not $match.Success) {
+            throw "No <Version> element was found in $path."
+          }
+
+          $major = $match.Groups[1].Value
+          $minor = $match.Groups[2].Value
+          $patch = [int]$match.Groups[3].Value
+          $current = "$major.$minor.$patch"
+          $next = "$major.$minor.$($patch + 1)"
+
+          $updated = $content -replace '<Version>\d+\.\d+\.\d+</Version>', "<Version>$next</Version>"
+          Set-Content -Path $path -Value $updated -NoNewline -Encoding utf8
+          "current=$current" >> $env:GITHUB_OUTPUT
+          "next=$next" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $current -> $next"
+
+      - name: Commit version bump
+        shell: pwsh
+        env:
+          CURRENT_VERSION: ${{ steps.bump.outputs.current }}
+          NEXT_VERSION: ${{ steps.bump.outputs.next }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/SideHos.App/SideHos.App.csproj
+          git commit -m "Bump version $CURRENT_VERSION -> $NEXT_VERSION [skip ci]"
+
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            git push origin HEAD:main
+            if ($LASTEXITCODE -eq 0) {
+              exit 0
+            }
+
+            if ($attempt -lt 3) {
+              git pull --rebase origin main
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not rebase the version bump onto main."
+              }
+            }
+          }
+
+          throw "Could not push the version bump to main."
