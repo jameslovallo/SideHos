@@ -188,6 +188,29 @@
                         </InfoBar.ActionButton>
                     </InfoBar>
 
+                    <TextBlock Text="Firefox extension"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Margin="0,8,0,0" />
+                    <TextBlock Text="{Binding BridgeDetail}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
+                    <TextBlock Text="Firefox Release blocks unsigned add-ons. To install the extension, click Set up in Firefox, then click Load Temporary Add-on… and pick sidehos@local.xpi. Firefox removes temporary add-ons when it closes. For a permanent install, sign the extension on addons.mozilla.org, or use Firefox Developer Edition or Nightly with signature checks turned off."
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
+                    <Button Content="Set up in Firefox"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Stretch"
+                            Command="{Binding OpenFirefoxExtensionCommand}"
+                            ToolTipService.ToolTip="Open the add-on page in Firefox" />
+                    <Button Content="Show extension file"
+                            HorizontalAlignment="Stretch"
+                            Command="{Binding ShowExtensionFileCommand}"
+                            ToolTipService.ToolTip="Show the extension file in Explorer and copy its path" />
+                    <TextBlock Text="{Binding ExtensionStatus}"
+                               Visibility="{Binding HasExtensionStatus, Converter={StaticResource BoolToVis}}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
+
                     <Grid Margin="0,8,0,0">
                         <TextBlock Text="Favorite rooms"
                                    Style="{StaticResource BodyStrongTextBlockStyle}"
