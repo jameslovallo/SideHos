@@ -80,14 +80,13 @@
                                FontSize="11.5"
                                TextWrapping="Wrap"
                                Margin="2,0,2,4" />
-                    <Grid Width="{Binding AddInputWidth}" HorizontalAlignment="Left">
-                        <TextBox x:Name="AddUrlTextBox"
-                                 Style="{StaticResource SideHosTextBoxStyle}"
-                                 PlaceholderText="Add a stream"
-                                 Text="{Binding AddUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 KeyDown="AddUrlTextBox_KeyDown"
-                                 ToolTipService.ToolTip="Add a stream (direct video, HLS or DASH URL)" />
-                    </Grid>
+                    <TextBox x:Name="AddUrlTextBox"
+                             Style="{StaticResource SideHosTextBoxStyle}"
+                             HorizontalAlignment="Stretch"
+                             PlaceholderText="Add a video or stream URL"
+                             Text="{Binding AddUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             KeyDown="AddUrlTextBox_KeyDown"
+                             ToolTipService.ToolTip="Add a video or stream URL (direct video, HLS or DASH URL)" />
                 </StackPanel>
 
                 <StackPanel Margin="0,12,6,0"

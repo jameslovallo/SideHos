@@ -225,7 +225,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool HasFavorites => Favorites.Count > 0;
     public bool HasNoFavorites => Favorites.Count == 0;
     public bool HasLiveFavorites => FavoriteVideos.Count > 0;
-    public double AddInputWidth => Math.Max(160, Math.Min(300, PanelWidth - 32));
     public int ActiveRecordings => Favorites.Count(room => room.Recording) + Videos.Count(item => item.IsRecording) + FavoriteVideos.Count(item => item.IsRecording);
 
     private IEnumerable<VideoItemViewModel> AllVideos => Videos.Concat(FavoriteVideos);
@@ -528,38 +527,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsSidebarOpen = false;
     }
 
-    private void AddManualUrl()
+    private async void AddManualUrl()
     {
-        var validation = VideoRequestValidator.Validate(new VideoRequestDto
+        if (string.IsNullOrWhiteSpace(AddUrl))
         {
-            Url = AddUrl,
-            Kind = StreamKindNames.Auto,
-            Autoplay = true,
-        });
-
-        if (!validation.IsValid)
-        {
-            AddError = validation.Error ?? "Enter a valid video URL.";
+            AddError = "Enter a video or stream URL.";
             return;
         }
 
-        var video = validation.Video!;
-        if (Videos.Any(item => string.Equals(item.SourceUrl, video.Url.AbsoluteUri, StringComparison.Ordinal)))
-        {
-            AddError = "That video is already in the panel.";
-            return;
-        }
-
-        try
-        {
-            CreateVideoItem(video);
-            AddUrl = string.Empty;
-            AddError = string.Empty;
-        }
-        catch (Exception ex)
-        {
-            AddError = $"Couldn't add that video. {ex.Message}";
-        }
+        await AddLinkAsync(AddUrl);
     }
 
     /// <summary>
@@ -1268,7 +1244,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(WidthSummary));
         OnPropertyChanged(nameof(WidthDetail));
         OnPropertyChanged(nameof(SpaceSummary));
-        OnPropertyChanged(nameof(AddInputWidth));
     }
 
     private VideoItemViewModel CreateVideoItemCore(NormalizedVideoRequest request)

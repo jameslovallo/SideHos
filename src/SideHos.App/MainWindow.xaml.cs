@@ -66,6 +66,7 @@ public partial class MainWindow : Window
             presenter.IsMinimizable = true;
             presenter.IsAlwaysOnTop = true;
         }
+        NativeMethods.RemoveWindowFrame(_hwnd);
 
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
@@ -84,6 +85,12 @@ public partial class MainWindow : Window
 
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
+        if (_appBar is null)
+        {
+            _appBar = new AppBarService(_hwnd);
+            _appBar.PositionChanged += OnAppBarPositionChanged;
+        }
+
         ApplyLayout();
 
         _tray = new TrayIconService();
@@ -547,7 +554,7 @@ public partial class MainWindow : Window
         return folder?.Path;
     }
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => HideToTray();
 
     private static readonly Regex HttpLinkRegex = new(
         @"https?://[^\s<>""']+",

@@ -44,6 +44,7 @@ public partial class MaximizedWindow : Window
             presenter.IsMinimizable = false;
             presenter.IsAlwaysOnTop = true;
         }
+        NativeMethods.RemoveWindowFrame(_hwnd);
 
         Closed += Window_Closed;
 

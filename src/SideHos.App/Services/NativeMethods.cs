@@ -53,6 +53,7 @@ internal static class NativeMethods
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_NOOWNERZORDER = 0x0200;
     public const uint SWP_NOSENDCHANGING = 0x0400;
     public const uint SWP_HIDEWINDOW = 0x0080;
@@ -74,7 +75,9 @@ internal static class NativeMethods
     public const int SC_MINIMIZE = 0xF020;
     public const int SC_MAXIMIZE = 0xF030;
 
+    public const int GWL_STYLE = -16;
     public const int GWLP_HWNDPARENT = -8;
+    public const long WS_DLGFRAME = 0x00400000;
     public const uint MB_OK = 0x00000000;
     public const uint MB_ICONERROR = 0x00000010;
     public const uint MB_ICONWARNING = 0x00000030;
@@ -119,8 +122,30 @@ internal static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    /// <summary>
+    /// Removes the dialog frame style that WinUI leaves on a borderless,
+    /// non-resizable window. DWM draws that frame as a thin white border.
+    /// </summary>
+    public static void RemoveWindowFrame(IntPtr hWnd)
+    {
+        var style = GetWindowLongPtr(hWnd, GWL_STYLE).ToInt64();
+        style &= ~WS_DLGFRAME;
+        SetWindowLongPtr(hWnd, GWL_STYLE, new IntPtr(style));
+        SetWindowPos(
+            hWnd,
+            IntPtr.Zero,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
 
     [DllImport("comctl32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
