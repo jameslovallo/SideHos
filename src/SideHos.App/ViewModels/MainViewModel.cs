@@ -52,9 +52,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isAnyPlaying;
     private bool _isBridgeReady;
     private string _bridgeStatusText = "Bridge starting";
-    private string _bridgeDetail = "The local bridge for the Firefox extension is starting.";
     private string _settingsNotice = string.Empty;
-    private string _extensionStatus = string.Empty;
     private string _apiBaseUrl = $"http://127.0.0.1:{LocalApiServer.DefaultPort}";
     private bool _disposed;
 
@@ -100,8 +98,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _pauseAllCommand = new RelayCommand(PauseAll, () => IsAnyPlaying);
         InstallFfmpegCommand = new RelayCommand(InstallFfmpeg, () => !_installingFfmpeg && IsFfmpegMissing);
         CheckFavoritesCommand = new RelayCommand(CheckFavoritesNow, () => Favorites.Count > 0 && !_isCheckingFavorites);
-        OpenFirefoxExtensionCommand = new RelayCommand(OpenFirefoxExtension);
-        ShowExtensionFileCommand = new RelayCommand(ShowExtensionFile);
     }
 
     /// <summary>Raised when the user clicks a video card body to open it in the maximized view.</summary>
@@ -126,8 +122,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand PauseAllCommand => _pauseAllCommand;
     public RelayCommand InstallFfmpegCommand { get; }
     public RelayCommand CheckFavoritesCommand { get; }
-    public RelayCommand OpenFirefoxExtensionCommand { get; }
-    public RelayCommand ShowExtensionFileCommand { get; }
 
     public int MinPanelWidth => AppSettings.MinPanelWidthDip;
 
@@ -422,12 +416,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _bridgeStatusText, value);
     }
 
-    public string BridgeDetail
-    {
-        get => _bridgeDetail;
-        private set => SetProperty(ref _bridgeDetail, value);
-    }
-
     public string ApiBaseUrl
     {
         get => _apiBaseUrl;
@@ -441,20 +429,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public bool HasSettingsNotice => SettingsNotice.Length > 0;
-
-    public string ExtensionStatus
-    {
-        get => _extensionStatus;
-        private set
-        {
-            if (SetProperty(ref _extensionStatus, value))
-            {
-                OnPropertyChanged(nameof(HasExtensionStatus));
-            }
-        }
-    }
-
-    public bool HasExtensionStatus => ExtensionStatus.Length > 0;
 
     /// <summary>Starts the loopback API on the first free port and wires up the stream proxy.</summary>
     public async Task StartBridgeAsync()
@@ -485,13 +459,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             IsBridgeReady = true;
             BridgeStatusText = "Bridge ready";
-            BridgeDetail = $"Firefox extension bridge is listening on {ApiBaseUrl}.";
         }
         catch (Exception ex)
         {
             IsBridgeReady = false;
             BridgeStatusText = "Bridge off";
-            BridgeDetail = $"The Firefox extension bridge could not start. {ex.Message}";
+            Debug.WriteLine($"The Firefox extension bridge could not start. {ex.Message}");
         }
     }
 
@@ -534,12 +507,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SaveSettings();
         LayoutChanged?.Invoke();
     }
-
-    private void OpenFirefoxExtension()
-        => ExtensionStatus = FirefoxExtensionService.OpenAddonPage();
-
-    private void ShowExtensionFile()
-        => ExtensionStatus = FirefoxExtensionService.ShowExtensionFile();
 
     private void OpenSidebar()
     {

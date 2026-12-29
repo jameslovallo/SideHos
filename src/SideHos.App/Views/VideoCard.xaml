@@ -7,6 +7,7 @@
              Unloaded="Card_Unloaded">
     <Grid x:Name="VideoFrame"
           Background="Black"
+          CornerRadius="8"
           SizeChanged="VideoFrame_SizeChanged"
           PointerEntered="VideoFrame_PointerEntered"
           PointerExited="VideoFrame_PointerExited"
@@ -20,6 +21,7 @@
                                Visibility="Collapsed" />
 
         <Border Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                CornerRadius="8"
                 Padding="16"
                 Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">

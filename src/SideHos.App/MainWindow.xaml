@@ -119,191 +119,203 @@
             </Border.RenderTransform>
             <ScrollViewer VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="12,4,12,12" Spacing="8">
-                    <TextBlock Text="Display"
-                               Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <Grid>
-                        <TextBlock Text="Panel width"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding WidthSummary}"
-                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                   HorizontalAlignment="Right"
-                                   VerticalAlignment="Center" />
-                    </Grid>
-                    <Slider Minimum="{Binding MinPanelWidth}"
-                            Maximum="{Binding MaxPanelWidth}"
-                            Value="{Binding PanelWidth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                            StepFrequency="10"
-                            HorizontalAlignment="Stretch"
-                            ToolTipService.ToolTip="Drag to resize the reserved side panel" />
-                    <TextBlock Text="Monitor" />
-                    <ListView ItemsSource="{Binding Displays}"
-                              SelectedItem="{Binding SelectedDisplay, Mode=TwoWay}"
-                              SelectionMode="Single"
-                              HorizontalAlignment="Stretch"
-                              MaxHeight="150">
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Margin="0,4">
-                                    <TextBlock Text="{Binding Label}"
-                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Text="{Binding Detail}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               TextWrapping="Wrap" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-
-                    <TextBlock Text="Recording"
-                               Style="{StaticResource BodyStrongTextBlockStyle}"
-                               Margin="0,8,0,0" />
-                    <ComboBox Header="Polling frequency"
-                              HorizontalAlignment="Stretch"
-                              SelectedIndex="{Binding PollIntervalIndex, Mode=TwoWay}"
-                              ToolTipService.ToolTip="Favorite check interval">
-                        <ComboBoxItem Content="30 seconds" />
-                        <ComboBoxItem Content="1 minute" />
-                        <ComboBoxItem Content="2 minutes" />
-                        <ComboBoxItem Content="5 minutes" />
-                    </ComboBox>
-                    <ComboBox Header="Default quality"
-                              HorizontalAlignment="Stretch"
-                              ItemsSource="{Binding RecordingQualityChoices}"
-                              SelectedIndex="{Binding DefaultQualityIndex, Mode=TwoWay}"
-                              ToolTipService.ToolTip="Default recording quality" />
-                    <ComboBox Header="Recording directory"
-                              HorizontalAlignment="Stretch"
-                              ItemsSource="{Binding RecordingDirectoryChoices}"
-                              SelectedIndex="{Binding RecordingDirectoryIndex, Mode=TwoWay}"
-                              ToolTipService.ToolTip="Where recordings are saved" />
-
-                    <InfoBar IsOpen="{Binding IsFfmpegMissing, Mode=OneWay}"
-                             Severity="Warning"
-                             Title="FFmpeg is needed to turn recordings into MP4 files."
-                             Message="Install it with WinGet, or place ffmpeg.exe on PATH, then restart SideHos if recording still asks for it.">
-                        <InfoBar.ActionButton>
-                            <Button Content="Install with WinGet"
-                                    Command="{Binding InstallFfmpegCommand}" />
-                        </InfoBar.ActionButton>
-                    </InfoBar>
-
-                    <TextBlock Text="Firefox extension"
-                               Style="{StaticResource BodyStrongTextBlockStyle}"
-                               Margin="0,8,0,0" />
-                    <TextBlock Text="{Binding BridgeDetail}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
-                    <TextBlock Text="Firefox Release blocks unsigned add-ons. To install the extension, click Set up in Firefox, then click Load Temporary Add-on… and pick sidehos@local.xpi. Firefox removes temporary add-ons when it closes. For a permanent install, sign the extension on addons.mozilla.org, or use Firefox Developer Edition or Nightly with signature checks turned off."
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
-                    <Button Content="Set up in Firefox"
-                            Style="{StaticResource AccentButtonStyle}"
-                            HorizontalAlignment="Stretch"
-                            Command="{Binding OpenFirefoxExtensionCommand}"
-                            ToolTipService.ToolTip="Open the add-on page in Firefox" />
-                    <Button Content="Show extension file"
-                            HorizontalAlignment="Stretch"
-                            Command="{Binding ShowExtensionFileCommand}"
-                            ToolTipService.ToolTip="Show the extension file in Explorer and copy its path" />
-                    <TextBlock Text="{Binding ExtensionStatus}"
-                               Visibility="{Binding HasExtensionStatus, Converter={StaticResource BoolToVis}}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
-
-                    <Grid Margin="0,8,0,0">
-                        <TextBlock Text="Favorite rooms"
+                <StackPanel Margin="12,8,12,16" Spacing="0">
+                    <!-- Display -->
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Display"
                                    Style="{StaticResource BodyStrongTextBlockStyle}"
-                                   VerticalAlignment="Center" />
-                        <Button Content="Check now"
-                                Style="{StaticResource SubtleButtonStyle}"
-                                HorizontalAlignment="Right"
-                                Command="{Binding CheckFavoritesCommand}" />
-                    </Grid>
-
-                    <TextBlock Text="No favorites yet. Use the heart on a stream to add one here."
-                               Visibility="{Binding HasNoFavorites, Converter={StaticResource BoolToVis}}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
-
-                    <ListView ItemsSource="{Binding Favorites}"
-                              SelectionMode="None"
-                              IsItemClickEnabled="False">
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Margin="0,4">
+                                   Margin="0,8,0,0" />
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                Padding="16">
+                            <StackPanel Spacing="12">
+                                <StackPanel Spacing="4">
                                     <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0"
-                                                Width="48"
-                                                Height="48"
-                                                Background="{ThemeResource ControlFillColorDefaultBrush}"
-                                                CornerRadius="{ThemeResource ControlCornerRadius}">
-                                            <Image Source="{Binding ThumbnailUrl, Converter={StaticResource StringToImage}}"
-                                                   Stretch="UniformToFill" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Name}"
-                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           MaxWidth="140"
-                                                           VerticalAlignment="Center"
-                                                           ToolTipService.ToolTip="{Binding Url}" />
-                                                <TextBlock Text="REC"
-                                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Margin="6,0,0,0"
-                                                           VerticalAlignment="Center"
-                                                           Visibility="{Binding Recording, Converter={StaticResource BoolToVis}}" />
-                                            </StackPanel>
-                                            <TextBlock Text="{Binding SiteName}"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                        <ToggleSwitch Grid.Column="2"
-                                                      IsOn="{Binding Enabled, Mode=TwoWay}"
-                                                      OnContent=""
-                                                      OffContent=""
-                                                      MinWidth="0"
-                                                      VerticalAlignment="Top"
-                                                      ToolTipService.ToolTip="Record this room automatically when online" />
+                                        <TextBlock Text="Panel width"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding WidthSummary}"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                   HorizontalAlignment="Right"
+                                                   VerticalAlignment="Center" />
                                     </Grid>
-                                    <Grid Margin="0,8,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <ComboBox Grid.Column="0"
-                                                  HorizontalAlignment="Left"
-                                                  ItemsSource="{Binding QualityChoices}"
-                                                  SelectedIndex="{Binding QualityIndex, Mode=TwoWay}"
-                                                  ToolTipService.ToolTip="Auto records the highest quality" />
-                                        <Button Grid.Column="1"
-                                                Style="{StaticResource SubtleButtonStyle}"
-                                                Command="{Binding RemoveCommand}"
-                                                ToolTipService.ToolTip="Remove favorite">
-                                            <!-- Fluent icon: delete (20 regular) -->
-                                            <Viewbox Width="16" Height="16" Stretch="Uniform" IsHitTestVisible="False">
-                                                <Canvas Width="20" Height="20">
-                                                    <Path Data="M8.5 4H11.5C11.5 3.17157 10.8284 2.5 10 2.5C9.17157 2.5 8.5 3.17157 8.5 4ZM7.5 4C7.5 2.61929 8.61929 1.5 10 1.5C11.3807 1.5 12.5 2.61929 12.5 4H17.5C17.7761 4 18 4.22386 18 4.5C18 4.77614 17.7761 5 17.5 5H16.4456L15.2521 15.3439C15.0774 16.8576 13.7957 18 12.2719 18H7.72813C6.20431 18 4.92256 16.8576 4.7479 15.3439L3.55437 5H2.5C2.22386 5 2 4.77614 2 4.5C2 4.22386 2.22386 4 2.5 4H7.5ZM5.74131 15.2292C5.85775 16.2384 6.71225 17 7.72813 17H12.2719C13.2878 17 14.1422 16.2384 14.2587 15.2292L15.439 5H4.56101L5.74131 15.2292ZM8.5 7.5C8.77614 7.5 9 7.72386 9 8V14C9 14.2761 8.77614 14.5 8.5 14.5C8.22386 14.5 8 14.2761 8 14V8C8 7.72386 8.22386 7.5 8.5 7.5ZM12 8C12 7.72386 11.7761 7.5 11.5 7.5C11.2239 7.5 11 7.72386 11 8V14C11 14.2761 11.2239 14.5 11.5 14.5C11.7761 14.5 12 14.2761 12 14V8Z" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                </Canvas>
-                                            </Viewbox>
-                                        </Button>
-                                    </Grid>
+                                    <Slider Minimum="{Binding MinPanelWidth}"
+                                            Maximum="{Binding MaxPanelWidth}"
+                                            Value="{Binding PanelWidth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                            StepFrequency="10"
+                                            HorizontalAlignment="Stretch"
+                                            ToolTipService.ToolTip="Drag to resize the reserved side panel" />
                                 </StackPanel>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Monitor" />
+                                    <ListView ItemsSource="{Binding Displays}"
+                                              SelectedItem="{Binding SelectedDisplay, Mode=TwoWay}"
+                                              SelectionMode="Single"
+                                              HorizontalAlignment="Stretch"
+                                              MaxHeight="150">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,4">
+                                                    <TextBlock Text="{Binding Label}"
+                                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <TextBlock Text="{Binding Detail}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
 
-                    <TextBlock Text="{Binding FavoriteStatus}"
-                               Visibility="{Binding HasFavoriteStatus, Converter={StaticResource BoolToVis}}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
+                    <!-- Recording -->
+                    <StackPanel Spacing="8" Margin="0,28,0,0">
+                        <TextBlock Text="Recording"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                Padding="16">
+                            <StackPanel Spacing="12">
+                                <ComboBox Header="Polling frequency"
+                                          HorizontalAlignment="Stretch"
+                                          SelectedIndex="{Binding PollIntervalIndex, Mode=TwoWay}"
+                                          ToolTipService.ToolTip="Favorite check interval">
+                                    <ComboBoxItem Content="30 seconds" />
+                                    <ComboBoxItem Content="1 minute" />
+                                    <ComboBoxItem Content="2 minutes" />
+                                    <ComboBoxItem Content="5 minutes" />
+                                </ComboBox>
+                                <ComboBox Header="Default quality"
+                                          HorizontalAlignment="Stretch"
+                                          ItemsSource="{Binding RecordingQualityChoices}"
+                                          SelectedIndex="{Binding DefaultQualityIndex, Mode=TwoWay}"
+                                          ToolTipService.ToolTip="Default recording quality" />
+                                <ComboBox Header="Recording directory"
+                                          HorizontalAlignment="Stretch"
+                                          ItemsSource="{Binding RecordingDirectoryChoices}"
+                                          SelectedIndex="{Binding RecordingDirectoryIndex, Mode=TwoWay}"
+                                          ToolTipService.ToolTip="Where recordings are saved" />
+                                <InfoBar IsOpen="{Binding IsFfmpegMissing, Mode=OneWay}"
+                                         Severity="Warning"
+                                         Title="FFmpeg is needed to turn recordings into MP4 files."
+                                         Message="Install it with WinGet, or place ffmpeg.exe on PATH, then restart SideHos if recording still asks for it.">
+                                    <InfoBar.ActionButton>
+                                        <Button Content="Install with WinGet"
+                                                Command="{Binding InstallFfmpegCommand}" />
+                                    </InfoBar.ActionButton>
+                                </InfoBar>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Favorite rooms -->
+                    <StackPanel Spacing="8" Margin="0,28,0,0">
+                        <Grid>
+                            <TextBlock Text="Favorite rooms"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       VerticalAlignment="Center" />
+                            <Button Content="Check now"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    HorizontalAlignment="Right"
+                                    Command="{Binding CheckFavoritesCommand}" />
+                        </Grid>
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                Padding="12">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="No favorites yet. Use the heart on a stream to add one here."
+                                           Visibility="{Binding HasNoFavorites, Converter={StaticResource BoolToVis}}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+
+                                <ListView ItemsSource="{Binding Favorites}"
+                                          SelectionMode="None"
+                                          IsItemClickEnabled="False">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,4">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0"
+                                                            Width="48"
+                                                            Height="48"
+                                                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                        <Image Source="{Binding ThumbnailUrl, Converter={StaticResource StringToImage}}"
+                                                               Stretch="UniformToFill" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Name}"
+                                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       MaxWidth="140"
+                                                                       VerticalAlignment="Center"
+                                                                       ToolTipService.ToolTip="{Binding Url}" />
+                                                            <TextBlock Text="REC"
+                                                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Margin="6,0,0,0"
+                                                                       VerticalAlignment="Center"
+                                                                       Visibility="{Binding Recording, Converter={StaticResource BoolToVis}}" />
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding SiteName}"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <ToggleSwitch Grid.Column="2"
+                                                                  IsOn="{Binding Enabled, Mode=TwoWay}"
+                                                                  OnContent=""
+                                                                  OffContent=""
+                                                                  MinWidth="0"
+                                                                  VerticalAlignment="Top"
+                                                                  ToolTipService.ToolTip="Record this room automatically when online" />
+                                                </Grid>
+                                                <Grid Margin="0,8,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <ComboBox Grid.Column="0"
+                                                              HorizontalAlignment="Left"
+                                                              ItemsSource="{Binding QualityChoices}"
+                                                              SelectedIndex="{Binding QualityIndex, Mode=TwoWay}"
+                                                              ToolTipService.ToolTip="Auto records the highest quality" />
+                                                    <Button Grid.Column="1"
+                                                            Style="{StaticResource SubtleButtonStyle}"
+                                                            Command="{Binding RemoveCommand}"
+                                                            ToolTipService.ToolTip="Remove favorite">
+                                                        <!-- Fluent icon: delete (20 regular) -->
+                                                        <Viewbox Width="16" Height="16" Stretch="Uniform" IsHitTestVisible="False">
+                                                            <Canvas Width="20" Height="20">
+                                                                <Path Data="M8.5 4H11.5C11.5 3.17157 10.8284 2.5 10 2.5C9.17157 2.5 8.5 3.17157 8.5 4ZM7.5 4C7.5 2.61929 8.61929 1.5 10 1.5C11.3807 1.5 12.5 2.61929 12.5 4H17.5C17.7761 4 18 4.22386 18 4.5C18 4.77614 17.7761 5 17.5 5H16.4456L15.2521 15.3439C15.0774 16.8576 13.7957 18 12.2719 18H7.72813C6.20431 18 4.92256 16.8576 4.7479 15.3439L3.55437 5H2.5C2.22386 5 2 4.77614 2 4.5C2 4.22386 2.22386 4 2.5 4H7.5ZM5.74131 15.2292C5.85775 16.2384 6.71225 17 7.72813 17H12.2719C13.2878 17 14.1422 16.2384 14.2587 15.2292L15.439 5H4.56101L5.74131 15.2292ZM8.5 7.5C8.77614 7.5 9 7.72386 9 8V14C9 14.2761 8.77614 14.5 8.5 14.5C8.22386 14.5 8 14.2761 8 14V8C8 7.72386 8.22386 7.5 8.5 7.5ZM12 8C12 7.72386 11.7761 7.5 11.5 7.5C11.2239 7.5 11 7.72386 11 8V14C11 14.2761 11.2239 14.5 11.5 14.5C11.7761 14.5 12 14.2761 12 14V8Z" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                            </Canvas>
+                                                        </Viewbox>
+                                                    </Button>
+                                                </Grid>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+
+                                <TextBlock Text="{Binding FavoriteStatus}"
+                                           Visibility="{Binding HasFavoriteStatus, Converter={StaticResource BoolToVis}}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
         </Border>
