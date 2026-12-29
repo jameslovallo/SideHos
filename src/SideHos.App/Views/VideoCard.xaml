@@ -5,52 +5,42 @@
              xmlns:views="using:SideHos.App.Views"
              Loaded="Card_Loaded"
              Unloaded="Card_Unloaded">
-    <!-- WinUI Border clips its child to CornerRadius, so the video fills the card edge to edge with rounded corners. -->
-    <Border x:Name="CardBorder"
-            Background="{StaticResource VideoBackgroundBrush}"
-            CornerRadius="14"
-            BorderThickness="0"
-            Padding="0">
-        <Grid x:Name="VideoFrame"
-              Background="{StaticResource VideoBackgroundBrush}"
-              SizeChanged="VideoFrame_SizeChanged"
-              PointerEntered="VideoFrame_PointerEntered"
-              PointerExited="VideoFrame_PointerExited"
-              Tapped="VideoFrame_Tapped">
-            <lvs:VideoView x:Name="VideoView"
-                           HorizontalAlignment="Stretch"
-                           VerticalAlignment="Stretch"
-                           Initialized="VideoView_Initialized" />
+    <Grid x:Name="VideoFrame"
+          Background="Black"
+          SizeChanged="VideoFrame_SizeChanged"
+          PointerEntered="VideoFrame_PointerEntered"
+          PointerExited="VideoFrame_PointerExited"
+          Tapped="VideoFrame_Tapped">
+        <lvs:VideoView x:Name="VideoView"
+                       HorizontalAlignment="Stretch"
+                       VerticalAlignment="Stretch"
+                       Initialized="VideoView_Initialized" />
 
-            <views:PlaybackOverlay x:Name="Overlay"
-                                   Visibility="Collapsed" />
+        <views:PlaybackOverlay x:Name="Overlay"
+                               Visibility="Collapsed" />
 
-            <Border Background="#11151C"
-                    Padding="16"
-                    Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock Text="Couldn't play this video"
-                               Foreground="{StaticResource TextPrimaryBrush}"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               HorizontalAlignment="Center"
-                               Margin="0,0,0,4" />
-                    <TextBlock Text="{Binding ErrorMessage}"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               FontSize="11.5"
-                               TextWrapping="Wrap"
-                               TextAlignment="Center"
-                               MaxWidth="300" />
-                    <Button Content="Try again"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="30"
-                            Padding="12,0"
-                            FontSize="12"
-                            Margin="0,12,0,0"
-                            HorizontalAlignment="Center"
-                            Command="{Binding RetryCommand}" />
-                </StackPanel>
-            </Border>
-        </Grid>
-    </Border>
+        <Border Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                Padding="16"
+                Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <FontIcon Glyph="&#xE783;"
+                          HorizontalAlignment="Center"
+                          Margin="0,0,0,8" />
+                <TextBlock Text="Couldn't play this video"
+                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                           HorizontalAlignment="Center"
+                           Margin="0,0,0,4" />
+                <TextBlock Text="{Binding ErrorMessage}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           TextAlignment="Center"
+                           MaxWidth="300" />
+                <Button Content="Try again"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Margin="0,12,0,0"
+                        HorizontalAlignment="Center"
+                        Command="{Binding RetryCommand}" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </UserControl>

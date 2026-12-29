@@ -90,6 +90,30 @@
     return server.replace(/\/+$/, "");
   }
 
+  function siteBaseUrl(room, fallback) {
+    try {
+      const parsed = new URL(room && room.url);
+      if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host) {
+        return parsed.origin;
+      }
+    } catch {
+      // Keep the default site URL.
+    }
+    return fallback;
+  }
+
+  function roomPageUrl(room, baseUrl) {
+    try {
+      const parsed = new URL(room && room.url);
+      if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host) {
+        return parsed.href;
+      }
+    } catch {
+      // Fall through to the base URL plus the room name.
+    }
+    return `${baseUrl}/${encodeURIComponent(room && room.name ? room.name : "")}`;
+  }
+
   function findSiteByHost(hostname) {
     const host = toLower(hostname).replace(/\.$/, "");
     for (const site of SITE_DEFINITIONS) {
@@ -606,7 +630,7 @@
     return response.json();
   }
 
-  async function resolveStripchatList(roomName) {
+  async function resolveStripchatList(roomName, baseUrl = "https://stripchat.com") {
     // The listing endpoint rejects limit=100 (and 99+) with HTTP 400
     // "invalid 'limit' value" even though ShowMo's original resolver asked for
     // 100. It also ignores offset (every offset returns the same leading
@@ -619,7 +643,7 @@
       let data;
       try {
         data = await fetchJson(
-          `https://stripchat.com/api/front/v2/models?limit=50&offset=0&primaryTag=${tag}`,
+          `${baseUrl}/api/front/v2/models?limit=50&offset=0&primaryTag=${tag}`,
           { headers: { Accept: "application/json" } },
         );
         succeeded += 1;
@@ -673,6 +697,7 @@
   }
 
   async function resolveStripchat(room, context) {
+    const baseUrl = siteBaseUrl(room, "https://stripchat.com");
     let info = stripchatInfoFromScan(context && context.scan, room);
 
     if (!info) {
@@ -681,10 +706,10 @@
       let html = "";
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          html = await fetchText(`https://stripchat.com/${encodeURIComponent(room.name)}`, {
+          html = await fetchText(roomPageUrl(room, baseUrl), {
             headers: {
               Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-              Referer: "https://stripchat.com/",
+              Referer: `${baseUrl}/`,
             },
           });
         } catch {
@@ -714,7 +739,7 @@
 
     if (!info) {
       try {
-        info = await resolveStripchatList(room.name);
+        info = await resolveStripchatList(room.name, baseUrl);
       } catch {
         return { status: "error", detail: "Could not reach StripChat for this room." };
       }
@@ -748,12 +773,13 @@
   };
 
   async function resolveChaturbate(room) {
-    const data = await fetchJson("https://chaturbate.com/get_edge_hls_url_ajax/", {
+    const baseUrl = siteBaseUrl(room, "https://chaturbate.com");
+    const data = await fetchJson(`${baseUrl}/get_edge_hls_url_ajax/`, {
       method: "POST",
       headers: {
         ...FORM_HEADERS,
         Accept: "application/json, text/javascript, */*; q=0.01",
-        Referer: room.url || "https://chaturbate.com/",
+        Referer: roomPageUrl(room, baseUrl),
       },
       body: `room_slug=${encodeURIComponent(room.name)}&bandwidth=high`,
     });
@@ -775,22 +801,13 @@
   }
 
   async function resolveBongaCams(room) {
-    let host = "bongacams.com";
-    try {
-      const parsed = new URL(room.url);
-      if (parsed.hostname) {
-        host = parsed.hostname.toLowerCase();
-      }
-    } catch {
-      // Keep the default host.
-    }
-
-    const data = await fetchJson(`https://${host}/tools/amf.php`, {
+    const baseUrl = siteBaseUrl(room, "https://bongacams.com");
+    const data = await fetchJson(`${baseUrl}/tools/amf.php`, {
       method: "POST",
       headers: {
         ...FORM_HEADERS,
         Accept: "application/json, text/javascript, */*; q=0.01",
-        Referer: `https://${host}/${room.name}`,
+        Referer: roomPageUrl(room, baseUrl),
       },
       body: `method=getRoomData&args%5B%5D=${encodeURIComponent(room.name)}&args%5B%5D=false`,
     });
@@ -819,9 +836,10 @@
   }
 
   async function resolveCam4(room) {
+    const baseUrl = siteBaseUrl(room, "https://www.cam4.com");
     const data = await fetchJson(
-      `https://www.cam4.com/rest/v1.0/profile/${encodeURIComponent(room.name)}/streamInfo`,
-      { headers: { Accept: "application/json", Referer: room.url } },
+      `${baseUrl}/rest/v1.0/profile/${encodeURIComponent(room.name)}/streamInfo`,
+      { headers: { Accept: "application/json", Referer: roomPageUrl(room, baseUrl) } },
     );
     const url = data && typeof data.cdnURL === "string" ? data.cdnURL : "";
     if (!isHttpUrl(url)) {
@@ -831,10 +849,11 @@
   }
 
   async function resolveCamSoda(room) {
+    const baseUrl = siteBaseUrl(room, "https://camsoda.com");
     const guest = `guest_${Math.floor(10000 + Math.random() * 90000)}`;
     const data = await fetchJson(
-      `https://camsoda.com/api/v1/video/vtoken/${encodeURIComponent(room.name)}?username=${guest}`,
-      { headers: { Accept: "application/json", Referer: room.url } },
+      `${baseUrl}/api/v1/video/vtoken/${encodeURIComponent(room.name)}?username=${guest}`,
+      { headers: { Accept: "application/json", Referer: roomPageUrl(room, baseUrl) } },
     );
     const streamName = data && typeof data.stream_name === "string" ? data.stream_name : "";
     if (!streamName) {
@@ -857,9 +876,10 @@
   }
 
   async function resolveDreamcam(room) {
+    const baseUrl = siteBaseUrl(room, "https://dreamcam.com");
     const data = await fetchJson(
       `https://bss.dreamcamtrue.com/api/clients/v1/broadcasts/models/${encodeURIComponent(room.name)}`,
-      { headers: { Accept: "application/json", Referer: `https://dreamcam.com/${room.name}` } },
+      { headers: { Accept: "application/json", Referer: roomPageUrl(room, baseUrl) } },
     );
     const broadcastStatus = data && typeof data.broadcastStatus === "string" ? data.broadcastStatus : "";
     if (broadcastStatus && broadcastStatus !== "public") {
@@ -895,10 +915,11 @@
   }
 
   async function resolveFlirt4Free(room) {
-    const page = await fetchText(`https://www.flirt4free.com/?model=${encodeURIComponent(room.name)}`, {
+    const baseUrl = siteBaseUrl(room, "https://www.flirt4free.com");
+    const page = await fetchText(`${baseUrl}/?model=${encodeURIComponent(room.name)}`, {
       headers: {
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        Referer: room.url,
+        Referer: roomPageUrl(room, baseUrl),
       },
     });
     const arrayText = extractJsonAfterMarker(page, "window.__homePageData__", "[");
@@ -927,8 +948,8 @@
     }
 
     const data = await fetchJson(
-      `https://www.flirt4free.com/ws/chat/get-stream-urls.php?model_id=${encodeURIComponent(modelId)}`,
-      { headers: { Accept: "application/json", Referer: room.url } },
+      `${baseUrl}/ws/chat/get-stream-urls.php?model_id=${encodeURIComponent(modelId)}`,
+      { headers: { Accept: "application/json", Referer: roomPageUrl(room, baseUrl) } },
     );
     const code = data && Number.isFinite(Number(data.code)) ? Number(data.code) : -1;
     if (code !== 0 && code !== -1) {
@@ -947,7 +968,7 @@
       if (url.startsWith("//")) {
         url = "https:" + url;
       } else if (url.startsWith("/")) {
-        url = "https://www.flirt4free.com" + url;
+        url = baseUrl + url;
       }
       if (!isHttpUrl(url)) {
         continue;
@@ -972,14 +993,15 @@
   }
 
   async function resolveStreamate(room) {
+    const baseUrl = siteBaseUrl(room, "https://streamate.com");
     const data = await fetchJson(
       `https://manifest-server.naiadsystems.com/live/s:${encodeURIComponent(room.name)}.json?last=load&format=mp4-hls`,
       {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          Referer: "https://streamate.com/",
-          Origin: "https://streamate.com",
+          Referer: `${baseUrl}/`,
+          Origin: baseUrl,
         },
       },
     );
@@ -1014,15 +1036,16 @@
   }
 
   async function resolveXLoveCam(room) {
+    const baseUrl = siteBaseUrl(room, "https://www.xlovecam.com");
     const headers = {
       ...FORM_HEADERS,
       Accept: "application/json, text/javascript, */*; q=0.01",
-      Referer: room.url,
+      Referer: roomPageUrl(room, baseUrl),
     };
     for (const locale of ["hu", "en"]) {
       let listData;
       try {
-        listData = await fetchJson(`https://www.xlovecam.com/${locale}/performerAction/onlineList`, {
+        listData = await fetchJson(`${baseUrl}/${locale}/performerAction/onlineList`, {
           method: "POST",
           headers,
           body:
@@ -1054,7 +1077,7 @@
 
       let roomData;
       try {
-        roomData = await fetchJson(`https://www.xlovecam.com/${locale}/performerAction/getPerformerRoom`, {
+        roomData = await fetchJson(`${baseUrl}/${locale}/performerAction/getPerformerRoom`, {
           method: "POST",
           headers,
           body: `performerId=${encodeURIComponent(performerId)}`,
@@ -1210,7 +1233,8 @@
   }
 
   async function resolveMyFreeCams(room) {
-    const config = await fetchJson("https://www.myfreecams.com/_js/serverconfig.js", {
+    const baseUrl = siteBaseUrl(room, "https://www.myfreecams.com");
+    const config = await fetchJson(`${baseUrl}/_js/serverconfig.js`, {
       headers: { Accept: "application/javascript, application/json, */*" },
     });
     const chatServers =
@@ -1340,13 +1364,15 @@
   }
 
   async function resolveFC2Live(room) {
+    const baseUrl = siteBaseUrl(room, "https://live.fc2.com");
+    const pageUrl = roomPageUrl(room, baseUrl);
     const ajaxHeaders = {
       ...FORM_HEADERS,
       Accept: "application/json, text/javascript, */*; q=0.01",
-      Referer: `https://live.fc2.com/${room.name}/`,
+      Referer: pageUrl,
     };
 
-    const member = await fetchJson("https://live.fc2.com/api/memberApi.php", {
+    const member = await fetchJson(`${baseUrl}/api/memberApi.php`, {
       method: "POST",
       headers: ajaxHeaders,
       body: `channel=1&profile=1&user=1&streamid=${encodeURIComponent(room.name)}`,
@@ -1360,7 +1386,7 @@
       return { status: "error", detail: "FC2Live did not return channel data for this room." };
     }
 
-    const control = await fetchJson("https://live.fc2.com/api/getControlServer.php", {
+    const control = await fetchJson(`${baseUrl}/api/getControlServer.php`, {
       method: "POST",
       headers: ajaxHeaders,
       body:

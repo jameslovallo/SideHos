@@ -397,6 +397,8 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveStripchatAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://stripchat.com");
+        var pageUrl = GetRoomPageUrl(room, baseUrl);
         StripchatInfo? info = null;
         var html = string.Empty;
         for (var attempt = 0; attempt < 3; attempt++)
@@ -404,8 +406,8 @@ public sealed class SiteResolver : IDisposable
             try
             {
                 html = await GetTextAsync(
-                    $"https://stripchat.com/{Uri.EscapeDataString(room.Name)}",
-                    "https://stripchat.com/",
+                    pageUrl,
+                    $"{baseUrl}/",
                     null,
                     null,
                     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -441,7 +443,7 @@ public sealed class SiteResolver : IDisposable
 
         if (info is null)
         {
-            info = await ResolveStripchatListAsync(room.Name, ct);
+            info = await ResolveStripchatListAsync(room.Name, baseUrl, ct);
         }
 
         if (info is null || !info.IsLive)
@@ -463,14 +465,14 @@ public sealed class SiteResolver : IDisposable
         return string.IsNullOrEmpty(master) ? null : new ResolvedStream(master);
     }
 
-    private async Task<StripchatInfo?> ResolveStripchatListAsync(string roomName, CancellationToken ct)
+    private async Task<StripchatInfo?> ResolveStripchatListAsync(string roomName, string baseUrl, CancellationToken ct)
     {
         foreach (var tag in new[] { "girls", "couples", "trans", "men" })
         {
             try
             {
                 using var doc = await GetJsonAsync(
-                    $"https://stripchat.com/api/front/v2/models?limit=50&offset=0&primaryTag={tag}",
+                    $"{baseUrl}/api/front/v2/models?limit=50&offset=0&primaryTag={tag}",
                     HttpMethod.Get,
                     null,
                     null,
@@ -629,12 +631,13 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveChaturbateAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://chaturbate.com");
         using var doc = await GetJsonAsync(
-            "https://chaturbate.com/get_edge_hls_url_ajax/",
+            $"{baseUrl}/get_edge_hls_url_ajax/",
             HttpMethod.Post,
             $"room_slug={Uri.EscapeDataString(room.Name)}&bandwidth=high",
             "application/x-www-form-urlencoded; charset=UTF-8",
-            room.Url,
+            GetRoomPageUrl(room, baseUrl),
             "application/json, text/javascript, */*; q=0.01",
             ct,
             request => request.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest"));
@@ -656,18 +659,13 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveBongaCamsAsync(RoomInfo room, CancellationToken ct)
     {
-        var host = "bongacams.com";
-        if (Uri.TryCreate(room.Url, UriKind.Absolute, out var parsed) && !string.IsNullOrEmpty(parsed.Host))
-        {
-            host = parsed.Host.ToLowerInvariant();
-        }
-
+        var baseUrl = GetSiteBaseUrl(room, "https://bongacams.com");
         using var doc = await GetJsonAsync(
-            $"https://{host}/tools/amf.php",
+            $"{baseUrl}/tools/amf.php",
             HttpMethod.Post,
             $"method=getRoomData&args%5B%5D={Uri.EscapeDataString(room.Name)}&args%5B%5D=false",
             "application/x-www-form-urlencoded; charset=UTF-8",
-            $"https://{host}/{room.Name}",
+            GetRoomPageUrl(room, baseUrl),
             "application/json, text/javascript, */*; q=0.01",
             ct,
             request => request.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest"));
@@ -708,12 +706,13 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveCam4Async(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://www.cam4.com");
         using var doc = await GetJsonAsync(
-            $"https://www.cam4.com/rest/v1.0/profile/{Uri.EscapeDataString(room.Name)}/streamInfo",
+            $"{baseUrl}/rest/v1.0/profile/{Uri.EscapeDataString(room.Name)}/streamInfo",
             HttpMethod.Get,
             null,
             null,
-            room.Url,
+            GetRoomPageUrl(room, baseUrl),
             "application/json",
             ct);
         var url = Json.Str(doc.RootElement, "cdnURL");
@@ -722,13 +721,14 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveCamSodaAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://camsoda.com");
         var guest = $"guest_{Random.Shared.Next(10000, 100000)}";
         using var doc = await GetJsonAsync(
-            $"https://camsoda.com/api/v1/video/vtoken/{Uri.EscapeDataString(room.Name)}?username={guest}",
+            $"{baseUrl}/api/v1/video/vtoken/{Uri.EscapeDataString(room.Name)}?username={guest}",
             HttpMethod.Get,
             null,
             null,
-            room.Url,
+            GetRoomPageUrl(room, baseUrl),
             "application/json",
             ct);
         var root = doc.RootElement;
@@ -766,12 +766,13 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveDreamcamAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://dreamcam.com");
         using var doc = await GetJsonAsync(
             $"https://bss.dreamcamtrue.com/api/clients/v1/broadcasts/models/{Uri.EscapeDataString(room.Name)}",
             HttpMethod.Get,
             null,
             null,
-            $"https://dreamcam.com/{room.Name}",
+            GetRoomPageUrl(room, baseUrl),
             "application/json",
             ct);
         var root = doc.RootElement;
@@ -813,9 +814,10 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveFlirt4FreeAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://www.flirt4free.com");
         var page = await GetTextAsync(
-            $"https://www.flirt4free.com/?model={Uri.EscapeDataString(room.Name)}",
-            room.Url,
+            $"{baseUrl}/?model={Uri.EscapeDataString(room.Name)}",
+            GetRoomPageUrl(room, baseUrl),
             null,
             null,
             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -851,11 +853,11 @@ public sealed class SiteResolver : IDisposable
         }
 
         using var data = await GetJsonAsync(
-            $"https://www.flirt4free.com/ws/chat/get-stream-urls.php?model_id={Uri.EscapeDataString(modelId)}",
+            $"{baseUrl}/ws/chat/get-stream-urls.php?model_id={Uri.EscapeDataString(modelId)}",
             HttpMethod.Get,
             null,
             null,
-            room.Url,
+            GetRoomPageUrl(room, baseUrl),
             "application/json",
             ct);
         var root = data.RootElement;
@@ -880,7 +882,7 @@ public sealed class SiteResolver : IDisposable
                 }
                 else if (url.StartsWith('/'))
                 {
-                    url = "https://www.flirt4free.com" + url;
+                    url = baseUrl + url;
                 }
 
                 if (!IsHttpUrl(url))
@@ -910,17 +912,18 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveStreamateAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://streamate.com");
         using var doc = await GetJsonAsync(
             $"https://manifest-server.naiadsystems.com/live/s:{Uri.EscapeDataString(room.Name)}.json?last=load&format=mp4-hls",
             HttpMethod.Get,
             null,
             "application/json",
-            "https://streamate.com/",
+            GetRoomPageUrl(room, baseUrl),
             "application/json",
             ct,
             request =>
             {
-                request.Headers.TryAddWithoutValidation("Origin", "https://streamate.com");
+                request.Headers.TryAddWithoutValidation("Origin", baseUrl);
             });
         var formats = Json.Prop(doc.RootElement, "formats");
         var hls = formats is { } formatsElement ? Json.Prop(formatsElement, "mp4-hls") : null;
@@ -952,19 +955,20 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveXLoveCamAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://www.xlovecam.com");
         foreach (var locale in new[] { "hu", "en" })
         {
             try
             {
                 using var listDoc = await GetJsonAsync(
-                    $"https://www.xlovecam.com/{locale}/performerAction/onlineList",
+                    $"{baseUrl}/{locale}/performerAction/onlineList",
                     HttpMethod.Post,
                     $"config%5Bnickname%5D={Uri.EscapeDataString(room.Name)}" +
                     "&config%5Bfavorite%5D=0&config%5Brecent%5D=0&config%5Bvip%5D=0" +
                     "&config%5Bsort%5D%5Bid%5D=35&offset%5Bfrom%5D=0&offset%5Blength%5D=35" +
                     "&origin=filter-chg&stat=0",
                     "application/x-www-form-urlencoded; charset=UTF-8",
-                    room.Url,
+                    GetRoomPageUrl(room, baseUrl),
                     "application/json, text/javascript, */*; q=0.01",
                     ct,
                     request => request.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest"));
@@ -991,11 +995,11 @@ public sealed class SiteResolver : IDisposable
                 }
 
                 using var roomDoc = await GetJsonAsync(
-                    $"https://www.xlovecam.com/{locale}/performerAction/getPerformerRoom",
+                    $"{baseUrl}/{locale}/performerAction/getPerformerRoom",
                     HttpMethod.Post,
                     $"performerId={Uri.EscapeDataString(performerId)}",
                     "application/x-www-form-urlencoded; charset=UTF-8",
-                    room.Url,
+                    GetRoomPageUrl(room, baseUrl),
                     "application/json, text/javascript, */*; q=0.01",
                     ct,
                     request => request.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest"));
@@ -1034,8 +1038,9 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveMyFreeCamsAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://www.myfreecams.com");
         using var configDoc = await GetJsonAsync(
-            "https://www.myfreecams.com/_js/serverconfig.js",
+            $"{baseUrl}/_js/serverconfig.js",
             HttpMethod.Get,
             null,
             null,
@@ -1211,12 +1216,14 @@ public sealed class SiteResolver : IDisposable
 
     private async Task<ResolvedStream?> ResolveFc2LiveAsync(RoomInfo room, CancellationToken ct)
     {
+        var baseUrl = GetSiteBaseUrl(room, "https://live.fc2.com");
+        var pageUrl = GetRoomPageUrl(room, baseUrl);
         using var memberDoc = await GetJsonAsync(
-            "https://live.fc2.com/api/memberApi.php",
+            $"{baseUrl}/api/memberApi.php",
             HttpMethod.Post,
             $"channel=1&profile=1&user=1&streamid={Uri.EscapeDataString(room.Name)}",
             "application/x-www-form-urlencoded; charset=UTF-8",
-            $"https://live.fc2.com/{room.Name}/",
+            pageUrl,
             "application/json, text/javascript, */*; q=0.01",
             ct,
             request => request.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest"));
@@ -1234,13 +1241,13 @@ public sealed class SiteResolver : IDisposable
         }
 
         using var controlDoc = await GetJsonAsync(
-            "https://live.fc2.com/api/getControlServer.php",
+            $"{baseUrl}/api/getControlServer.php",
             HttpMethod.Post,
             $"channel_id={Uri.EscapeDataString(room.Name)}" +
             $"&mode=play&orz=&channel_version={Uri.EscapeDataString(version)}" +
             "&client_version=2.1.0%0A%20%5B1%5D&client_type=pc&client_app=browser_hls&ipv6=",
             "application/x-www-form-urlencoded; charset=UTF-8",
-            $"https://live.fc2.com/{room.Name}/",
+            pageUrl,
             "application/json, text/javascript, */*; q=0.01",
             ct,
             request => request.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest"));
@@ -1681,6 +1688,30 @@ public sealed class SiteResolver : IDisposable
         => !string.IsNullOrWhiteSpace(value) &&
            (value.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             value.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Returns the scheme and host from the room link, or the site's default base URL.</summary>
+    private static string GetSiteBaseUrl(RoomInfo room, string fallback)
+        => TryGetPageUri(room, out var uri) ? uri.GetLeftPart(UriPartial.Authority) : fallback;
+
+    /// <summary>Returns the room page from the room link, or a page under the base URL.</summary>
+    private static string GetRoomPageUrl(RoomInfo room, string baseUrl)
+        => TryGetPageUri(room, out var uri)
+            ? uri.AbsoluteUri
+            : $"{baseUrl}/{Uri.EscapeDataString(room.Name)}";
+
+    private static bool TryGetPageUri(RoomInfo room, out Uri uri)
+    {
+        uri = null!;
+        if (!Uri.TryCreate(room.Url, UriKind.Absolute, out var parsed) ||
+            (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrEmpty(parsed.Host))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
 
     private static string NormalizeServerUrl(string? value)
     {

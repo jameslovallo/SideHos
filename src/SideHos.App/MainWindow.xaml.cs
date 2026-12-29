@@ -7,6 +7,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using SideHos.App.Models;
 using SideHos.App.Services;
 using SideHos.App.ViewModels;
@@ -58,15 +59,16 @@ public partial class MainWindow : Window
         viewModel.PickFolderAsync = PickFolderAsync;
 
         AppWindow.Title = "SideHos";
+        SystemBackdrop = new MicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.SetBorderAndTitleBar(false, false);
             presenter.IsResizable = false;
             presenter.IsMaximizable = false;
             presenter.IsMinimizable = true;
             presenter.IsAlwaysOnTop = true;
         }
-        NativeMethods.RemoveWindowFrame(_hwnd);
 
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
@@ -554,8 +556,6 @@ public partial class MainWindow : Window
         return folder?.Path;
     }
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => HideToTray();
-
     private static readonly Regex HttpLinkRegex = new(
         @"https?://[^\s<>""']+",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -675,6 +675,14 @@ public partial class MainWindow : Window
             AppWindow.Closing -= OnAppWindowClosing;
             NativeMethods.RemoveWindowSubclass(_hwnd, _subclassProc, (UIntPtr)1);
         }
+    }
+
+    private void AppTitleBar_PaneToggleRequested(TitleBar sender, object args)
+    {
+        var command = _viewModel.IsSidebarOpen
+            ? _viewModel.CloseSidebarCommand
+            : _viewModel.OpenSidebarCommand;
+        command.Execute(null);
     }
 
     private void EscapeAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
