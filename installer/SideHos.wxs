@@ -31,7 +31,7 @@
                   ExeCommand='"[SystemRoot]\System32\cmd.exe" /c start "" "[INSTALLFOLDER]extension\sidehos@local.xpi"'
                   Execute="immediate"
                   Impersonate="yes"
-                  Return="asyncNoWait" />
+                  Return="ignore" />
   </Package>
 
   <Fragment>

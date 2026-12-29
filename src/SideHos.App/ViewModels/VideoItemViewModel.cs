@@ -15,13 +15,6 @@ namespace SideHos.App.ViewModels;
 /// </summary>
 public sealed class VideoItemViewModel : ObservableObject, IDisposable
 {
-    private const string PlayGlyphCode = "\uE768";
-    private const string PauseGlyphCode = "\uE769";
-    private const string VolumeGlyphCode = "\uE767";
-    private const string MuteGlyphCode = "\uE74F";
-    private const string HeartGlyphCode = "\uEB51";
-    private const string HeartFillGlyphCode = "\uEB52";
-
     private readonly PlaybackService _playback;
     private readonly StreamSessionRegistry _registry;
     private readonly StreamSession _session;
@@ -222,7 +215,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _isMuted, value))
             {
-                OnPropertyChanged(nameof(MuteGlyph));
+                OnPropertyChanged(nameof(IsSoundOff));
             }
         }
     }
@@ -242,18 +235,15 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     /// <summary>Playing, buffering, or connecting; used for the play-all/pause-all state.</summary>
     public bool IsPlaybackActive => IsPlaying || IsBuffering || IsStarting;
 
-    public string PlayPauseGlyph => IsPlaybackActive ? PauseGlyphCode : PlayGlyphCode;
-    public string MuteGlyph => IsMuted || Volume == 0 ? MuteGlyphCode : VolumeGlyphCode;
+    /// <summary>True when the mute icon should show the muted speaker.</summary>
+    public bool IsSoundOff => IsMuted || Volume == 0;
 
     public bool IsFavorite
     {
         get => _isFavorite;
         private set
         {
-            if (SetProperty(ref _isFavorite, value))
-            {
-                OnPropertyChanged(nameof(FavoriteGlyph));
-            }
+            SetProperty(ref _isFavorite, value);
         }
     }
 
@@ -268,8 +258,6 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
             }
         }
     }
-
-    public string FavoriteGlyph => IsFavorite ? HeartFillGlyphCode : HeartGlyphCode;
 
     public bool IsRecording
     {
@@ -363,7 +351,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
                 }
             }
 
-            OnPropertyChanged(nameof(MuteGlyph));
+            OnPropertyChanged(nameof(IsSoundOff));
         }
     }
 
@@ -853,7 +841,6 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     private void RaiseTransportDerived()
     {
         OnPropertyChanged(nameof(IsPlaybackActive));
-        OnPropertyChanged(nameof(PlayPauseGlyph));
     }
 
     private void UpdateStatusText()

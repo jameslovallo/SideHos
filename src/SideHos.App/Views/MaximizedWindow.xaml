@@ -1,6 +1,7 @@
 <Window x:Class="SideHos.App.Views.MaximizedWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:SideHos.App.Controls"
         xmlns:lvs="using:LibVLCSharp.Platforms.Windows"
         Title="SideHos">
     <Grid x:Name="Root"
@@ -24,9 +25,12 @@
                 VerticalAlignment="Center"
                 Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
             <StackPanel>
-                <FontIcon Glyph="&#xE783;"
-                          HorizontalAlignment="Center"
-                          Margin="0,0,0,8" />
+                <controls:FluentIcon Data="{StaticResource IconErrorCircle}"
+                                     Width="32"
+                                     Height="32"
+                                     Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                     HorizontalAlignment="Center"
+                                     Margin="0,0,0,8" />
                 <TextBlock Text="Couldn't play this video"
                            Style="{StaticResource SubtitleTextBlockStyle}"
                            HorizontalAlignment="Center" />
@@ -44,7 +48,8 @@
                 Margin="14"
                 Click="CloseButton_Click"
                 ToolTipService.ToolTip="Close">
-            <FontIcon Glyph="&#xE8BB;" />
+            <controls:FluentIcon Data="{StaticResource IconDismiss}"
+                                 Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
         </Button>
     </Grid>
 </Window>

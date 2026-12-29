@@ -1,8 +1,10 @@
 <UserControl x:Class="SideHos.App.Views.PlaybackOverlay"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Hover controls drawn over the WinUI SwapChainPanel video surface. -->
-    <Grid Background="Transparent" Tapped="Overlay_Tapped">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:SideHos.App.Controls">
+    <!-- Hover controls drawn over the WinUI SwapChainPanel video surface.
+         The dark scrim keeps the controls readable over bright video. -->
+    <Grid Background="#80000000" Tapped="Overlay_Tapped">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -29,13 +31,21 @@
                     Margin="4,0,0,0"
                     Command="{Binding ToggleFavoriteCommand}"
                     ToolTipService.ToolTip="Add or remove favorite">
-                <FontIcon Glyph="{Binding FavoriteGlyph}" />
+                <Grid>
+                    <controls:FluentIcon Data="{StaticResource IconHeart}"
+                                         Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                         Visibility="{Binding IsFavorite, Converter={StaticResource InverseBoolToVis}}" />
+                    <controls:FluentIcon Data="{StaticResource IconHeartFilled}"
+                                         Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                         Visibility="{Binding IsFavorite, Converter={StaticResource BoolToVis}}" />
+                </Grid>
             </Button>
             <Button Grid.Column="2"
                     Margin="4,0,0,0"
                     Command="{Binding CloseCommand}"
                     ToolTipService.ToolTip="Close video">
-                <FontIcon Glyph="&#xE8BB;" />
+                <controls:FluentIcon Data="{StaticResource IconDismiss}"
+                                     Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
             </Button>
         </Grid>
 
@@ -85,7 +95,14 @@
                     Command="{Binding TogglePlayCommand}"
                     ToolTipService.ToolTip="Play or pause"
                     Visibility="{Binding ShowPlayPauseButton, Converter={StaticResource BoolToVis}}">
-                <FontIcon Glyph="{Binding PlayPauseGlyph}" />
+                <Grid>
+                    <controls:FluentIcon Data="{StaticResource IconPlay}"
+                                         Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                         Visibility="{Binding IsPlaybackActive, Converter={StaticResource InverseBoolToVis}}" />
+                    <controls:FluentIcon Data="{StaticResource IconPause}"
+                                         Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                         Visibility="{Binding IsPlaybackActive, Converter={StaticResource BoolToVis}}" />
+                </Grid>
             </Button>
             <Button Grid.Column="0"
                     Command="{Binding ToggleRecordCommand}"
@@ -103,7 +120,14 @@
             <Button Grid.Column="2"
                     Command="{Binding ToggleMuteCommand}"
                     ToolTipService.ToolTip="Mute or unmute">
-                <FontIcon Glyph="{Binding MuteGlyph}" />
+                <Grid>
+                    <controls:FluentIcon Data="{StaticResource IconSpeaker}"
+                                         Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                         Visibility="{Binding IsSoundOff, Converter={StaticResource InverseBoolToVis}}" />
+                    <controls:FluentIcon Data="{StaticResource IconSpeakerMute}"
+                                         Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                         Visibility="{Binding IsSoundOff, Converter={StaticResource BoolToVis}}" />
+                </Grid>
             </Button>
         </Grid>
     </Grid>

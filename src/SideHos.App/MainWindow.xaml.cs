@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using SideHos.App.Models;
 using SideHos.App.Services;
 using SideHos.App.ViewModels;
@@ -42,6 +43,7 @@ public partial class MainWindow : Window
     private bool _displaysRefreshPending;
     private MaximizedWindow? _maximizedWindow;
     private VideoItemViewModel? _maximizedSource;
+    private Storyboard? _sidebarStoryboard;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -93,6 +95,8 @@ public partial class MainWindow : Window
             _appBar.PositionChanged += OnAppBarPositionChanged;
         }
 
+        // Re-apply after the first show in case WinUI restored default frame styles.
+        NativeMethods.RemoveWindowFrame(_hwnd);
         ApplyLayout();
 
         _tray = new TrayIconService();
@@ -116,10 +120,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (e.PropertyName == nameof(MainViewModel.IsSidebarOpen) && _viewModel.IsSidebarOpen)
+        if (e.PropertyName == nameof(MainViewModel.IsSidebarOpen))
         {
-            _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                SidebarCloseButton.Focus(FocusState.Programmatic));
+            UpdateSidebarView();
         }
     }
 
@@ -472,6 +475,15 @@ public partial class MainWindow : Window
                 }
                 break;
 
+            case NativeMethods.WM_NCCALCSIZE:
+                if (wParam != IntPtr.Zero)
+                {
+                    // Keep the whole window rectangle as client area so the panel
+                    // fills the reserved appbar strip edge to edge.
+                    return IntPtr.Zero;
+                }
+                break;
+
             case NativeMethods.WM_SYSCOMMAND:
                 var command = (int)wParam & 0xFFF0;
                 if (command == NativeMethods.SC_MINIMIZE)
@@ -683,6 +695,75 @@ public partial class MainWindow : Window
             ? _viewModel.CloseSidebarCommand
             : _viewModel.OpenSidebarCommand;
         command.Execute(null);
+    }
+
+    /// <summary>Slides the settings view in from the right edge or back out.</summary>
+    private void UpdateSidebarView()
+    {
+        var open = _viewModel.IsSidebarOpen;
+        ToolTipService.SetToolTip(SettingsButton, open ? "Back" : "Settings");
+        var distance = Root.ActualWidth > 0 ? Root.ActualWidth : 360;
+        var currentX = SidebarTransform.X;
+        var currentOpacity = SidebarPanel.Opacity;
+
+        if (SidebarPanel.Visibility != Visibility.Visible)
+        {
+            if (!open)
+            {
+                return;
+            }
+
+            currentX = distance;
+            currentOpacity = 0;
+            SidebarTransform.X = currentX;
+            SidebarPanel.Opacity = currentOpacity;
+            SidebarPanel.Visibility = Visibility.Visible;
+        }
+
+        // Stop any running slide first, then start from the current offset so
+        // reversing mid-animation does not jump.
+        _sidebarStoryboard?.Stop();
+        SidebarTransform.X = currentX;
+        SidebarPanel.Opacity = currentOpacity;
+
+        var duration = TimeSpan.FromMilliseconds(open ? 220 : 180);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var storyboard = new Storyboard();
+
+        var slide = new DoubleAnimation
+        {
+            From = currentX,
+            To = open ? 0 : distance,
+            Duration = duration,
+            EasingFunction = ease,
+        };
+        Storyboard.SetTarget(slide, SidebarTransform);
+        Storyboard.SetTargetProperty(slide, nameof(TranslateTransform.X));
+
+        var fade = new DoubleAnimation
+        {
+            From = currentOpacity,
+            To = open ? 1 : 0,
+            Duration = duration,
+            EasingFunction = ease,
+        };
+        Storyboard.SetTarget(fade, SidebarPanel);
+        Storyboard.SetTargetProperty(fade, nameof(UIElement.Opacity));
+
+        storyboard.Children.Add(slide);
+        storyboard.Children.Add(fade);
+        storyboard.Completed += (_, _) =>
+        {
+            if (ReferenceEquals(_sidebarStoryboard, storyboard) && !_viewModel.IsSidebarOpen)
+            {
+                SidebarPanel.Visibility = Visibility.Collapsed;
+                SidebarTransform.X = 0;
+                SidebarPanel.Opacity = 1;
+                _sidebarStoryboard = null;
+            }
+        };
+        _sidebarStoryboard = storyboard;
+        storyboard.Begin();
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => HideToTray();

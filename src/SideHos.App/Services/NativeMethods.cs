@@ -65,6 +65,7 @@ internal static class NativeMethods
 
     public const int WM_SIZE = 0x0005;
     public const int SIZE_MINIMIZED = 1;
+    public const int WM_NCCALCSIZE = 0x0083;
     public const int WM_SETTINGCHANGE = 0x001A;
     public const int WM_THEMECHANGED = 0x031A;
 
@@ -78,6 +79,14 @@ internal static class NativeMethods
     public const int GWL_STYLE = -16;
     public const int GWLP_HWNDPARENT = -8;
     public const long WS_DLGFRAME = 0x00400000;
+    public const long WS_THICKFRAME = 0x00040000;
+    public const long WS_BORDER = 0x00800000;
+    public const long WS_CAPTION = 0x00C00000;
+
+    public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    public const int DWMWA_BORDER_COLOR = 34;
+    public const int DWMWCP_DONOTROUND = 1;
+    public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
     public const uint MB_OK = 0x00000000;
     public const uint MB_ICONERROR = 0x00000010;
     public const uint MB_ICONWARNING = 0x00000030;
@@ -128,15 +137,25 @@ internal static class NativeMethods
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+
     /// <summary>
-    /// Removes the dialog frame style that WinUI leaves on a borderless,
-    /// non-resizable window. DWM draws that frame as a thin white border.
+    /// Removes the frame, the DWM border, and the rounded corners WinUI leaves
+    /// on a borderless window, so the window fills its full rectangle.
     /// </summary>
     public static void RemoveWindowFrame(IntPtr hWnd)
     {
         var style = GetWindowLongPtr(hWnd, GWL_STYLE).ToInt64();
-        style &= ~WS_DLGFRAME;
+        style &= ~(WS_DLGFRAME | WS_BORDER | WS_CAPTION | WS_THICKFRAME);
         SetWindowLongPtr(hWnd, GWL_STYLE, new IntPtr(style));
+
+        // Windows 11 only; older Windows ignores these attributes.
+        var corner = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+        var border = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
+
         SetWindowPos(
             hWnd,
             IntPtr.Zero,
