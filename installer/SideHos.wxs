@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="SideHos"
+           Manufacturer="SideHos"
+           Version="$(var.Version)"
+           UpgradeCode="907DB1C0-2243-4053-8C5C-B32E9DD7274E"
+           Scope="perMachine"
+           UpgradeStrategy="majorUpgrade">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of SideHos is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="SideHos" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="SideHos" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="SideHos" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="ApplicationShortcut" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**" Directory="INSTALLFOLDER" />
+    </ComponentGroup>
+  </Fragment>
+
+  <Fragment>
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="7ED26F80-E08B-4442-8EA2-85D441DA32AB">
+        <Shortcut Id="SideHosStartMenuShortcut"
+                  Name="SideHos"
+                  Description="Reserve the right edge of your desktop for stacked video playback."
+                  Target="[INSTALLFOLDER]SideHos.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder"
+                      Directory="ApplicationProgramsFolder"
+                      On="uninstall" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\SideHos"
+                       Name="InstallDir"
+                       Type="string"
+                       Value="[INSTALLFOLDER]"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

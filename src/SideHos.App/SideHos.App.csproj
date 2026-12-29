@@ -12,6 +12,8 @@
          compiler out so the WinUI 3 XAML compiler handles every .xaml file. -->
     <ImportFrameworkWinFXTargets>true</ImportFrameworkWinFXTargets>
     <WindowsPackageType>None</WindowsPackageType>
+    <!-- Generate and publish the app resource PRI and compiled XAML for unpackaged runs. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <AssemblyName>SideHos</AssemblyName>
     <RootNamespace>SideHos.App</RootNamespace>

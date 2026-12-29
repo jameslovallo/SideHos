@@ -45,6 +45,16 @@ jobs:
       - name: Publish app
         run: dotnet publish src/SideHos.App/SideHos.App.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -o publish/SideHos
 
+      - name: Check app resources
+        shell: pwsh
+        run: |
+          $pri = Get-ChildItem -Path 'publish/SideHos' -Filter '*.pri' |
+            Where-Object { $_.Name -in @('resources.pri', 'SideHos.pri') }
+          if (-not $pri) {
+            throw 'Publish output does not contain resources.pri or SideHos.pri.'
+          }
+          Write-Host "Found $($pri.Name)"
+
       - name: Package app
         shell: pwsh
         env:
@@ -54,6 +64,25 @@ jobs:
           Compress-Archive -Path 'publish/SideHos' -DestinationPath $asset -Force
           Write-Host "Created $asset"
 
+      - name: Build MSI installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $wixDir = Join-Path $env:RUNNER_TEMP 'wix'
+          dotnet tool install wix --tool-path $wixDir --version 5.0.2
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not install the WiX tool.'
+          }
+
+          $publishDir = (Resolve-Path 'publish/SideHos').Path
+          $msi = "SideHos-$env:VERSION-win-x64.msi"
+          & "$wixDir/wix.exe" build installer/SideHos.wxs -arch x64 -d "Version=$env:VERSION" -d "PublishDir=$publishDir" -o $msi
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not build $msi."
+          }
+          Write-Host "Created $msi"
+
       - name: Create GitHub release
         shell: pwsh
         env:
@@ -62,15 +91,19 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           $tag = "v$env:VERSION"
-          $asset = "SideHos-$env:VERSION-win-x64.zip"
+          $assets = @(
+            "SideHos-$env:VERSION-win-x64.zip",
+            "SideHos-$env:VERSION-win-x64.msi"
+          )
           $existing = gh release view $tag --json tagName 2>$null
           if ($LASTEXITCODE -eq 0 -and $existing) {
-            gh release upload $tag $asset --clobber
+            gh release upload $tag $assets --clobber
             if ($LASTEXITCODE -ne 0) {
-              throw "Could not upload $asset to release $tag."
+              throw "Could not upload assets to release $tag."
             }
           } else {
-            gh release create $tag $asset --title "SideHos $env:VERSION" --notes "Built automatically from commit $env:COMMIT." --target $env:COMMIT --latest
+            $notes = "Built automatically from commit $env:COMMIT. Requires the .NET 11 Desktop Runtime and ASP.NET Core 11 Runtime."
+            gh release create $tag $assets --title "SideHos $env:VERSION" --notes $notes --target $env:COMMIT --latest
             if ($LASTEXITCODE -ne 0) {
               throw "Could not create release $tag."
             }
@@ -108,7 +141,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add src/SideHos.App/SideHos.App.csproj
-          git commit -m "Bump version $CURRENT_VERSION -> $NEXT_VERSION [skip ci]"
+          git commit -m "Bump version $($env:CURRENT_VERSION) -> $($env:NEXT_VERSION) [skip ci]"
 
           for ($attempt = 1; $attempt -le 3; $attempt++) {
             git push origin HEAD:main
