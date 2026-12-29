@@ -143,7 +143,10 @@ public partial class VideoCard : UserControl
         }
 
         var height = Math.Round(width * 9.0 / 16.0, 2);
-        if (Math.Abs(VideoFrame.Height - height) > 0.5)
+        // Height starts as NaN (Auto). Any comparison with NaN is false, so the
+        // NaN check is required or the frame never gets a height, the VideoView
+        // stays 0 px tall, and LibVLCSharp never creates its swap chain.
+        if (double.IsNaN(VideoFrame.Height) || Math.Abs(VideoFrame.Height - height) > 0.5)
         {
             VideoFrame.Height = height;
         }
