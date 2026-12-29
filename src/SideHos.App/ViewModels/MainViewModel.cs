@@ -562,6 +562,120 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Adds a link dropped on the window. Supported room links are resolved to
+    /// their playable stream; direct video, HLS, and DASH links are added as-is.
+    /// </summary>
+    public async Task<bool> AddLinkAsync(string? input)
+    {
+        var link = input?.Trim();
+        if (_disposed || string.IsNullOrWhiteSpace(link))
+        {
+            return false;
+        }
+
+        AddError = string.Empty;
+        try
+        {
+            var isHttp = Uri.TryCreate(link, UriKind.Absolute, out var uri) &&
+                         (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                          uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
+                         !string.IsNullOrEmpty(uri.Host);
+            if (!isHttp || VideoRequestValidator.InferKindFromUrl(uri!) is null)
+            {
+                var room = SiteResolver.ParseRoomUrl(link);
+                if (room is not null)
+                {
+                    return await AddRoomLinkAsync(room);
+                }
+
+                AddError = "Couldn't resolve a stream from that link.";
+                return false;
+            }
+
+            var validation = VideoRequestValidator.Validate(new VideoRequestDto
+            {
+                Url = link,
+                Kind = StreamKindNames.Auto,
+                Autoplay = true,
+            });
+            if (!validation.IsValid || validation.Video is null)
+            {
+                AddError = validation.Error ?? "Couldn't resolve a stream from that link.";
+                return false;
+            }
+
+            var video = validation.Video;
+            if (Videos.Any(item => string.Equals(item.SourceUrl, video.Url.AbsoluteUri, StringComparison.Ordinal)))
+            {
+                AddError = "That video is already in the panel.";
+                return false;
+            }
+
+            CreateVideoItem(video);
+            AddUrl = string.Empty;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AddError = $"Couldn't add that link. {ex.Message}";
+            return false;
+        }
+    }
+
+    private async Task<bool> AddRoomLinkAsync(RoomInfo room)
+    {
+        if (HasVideoForRoom(room))
+        {
+            AddError = "That room is already in the panel.";
+            return false;
+        }
+
+        var targetHeight = (uint)Math.Max(1, BuildPanelSize().VideoHeightPixels);
+        var result = await _resolver.CheckRoomAsync(room, targetHeight);
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (!result.Online || string.IsNullOrWhiteSpace(result.PlaybackUrl))
+        {
+            AddError = "That room is offline or its stream could not be resolved.";
+            return false;
+        }
+
+        if (HasVideoForRoom(room))
+        {
+            AddError = "That room is already in the panel.";
+            return false;
+        }
+
+        var validation = VideoRequestValidator.Validate(new VideoRequestDto
+        {
+            Url = result.PlaybackUrl,
+            Kind = StreamKindNames.Hls,
+            Title = room.Name,
+            PageUrl = room.Url,
+            Referer = room.Url,
+            IsLive = true,
+            Autoplay = true,
+        });
+        if (!validation.IsValid || validation.Video is null)
+        {
+            AddError = validation.Error ?? "Couldn't resolve a stream from that link.";
+            return false;
+        }
+
+        CreateVideoItem(validation.Video);
+        AddUrl = string.Empty;
+        return true;
+    }
+
+    private bool HasVideoForRoom(RoomInfo room)
+        => Videos.Any(item =>
+            ResolveRoomForVideo(item) is { } existing &&
+            string.Equals(existing.Key, room.Key, StringComparison.OrdinalIgnoreCase));
+
     private static readonly int[] PollIntervals = [30, 60, 120, 300];
 
     private static int IntervalFromPollIndex(int index) => PollIntervals[Math.Clamp(index, 0, PollIntervals.Length - 1)];

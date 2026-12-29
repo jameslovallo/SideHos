@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
@@ -45,6 +46,10 @@ public partial class MaximizedWindow : Window
         }
 
         Closed += Window_Closed;
+
+        // Accept links dropped anywhere on the maximized player too.
+        Root.AddHandler(UIElement.DragOverEvent, new DragEventHandler(Root_DragOver), true);
+        Root.AddHandler(UIElement.DropEvent, new DragEventHandler(Root_Drop), true);
     }
 
     /// <summary>True while this window holds a live player for the selected card.</summary>
@@ -174,6 +179,29 @@ public partial class MaximizedWindow : Window
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Root_DragOver(object sender, DragEventArgs e)
+    {
+        e.AcceptedOperation = MainWindow.CanAcceptDroppedLink(e.DataView)
+            ? DataPackageOperation.Copy
+            : DataPackageOperation.None;
+        e.Handled = true;
+    }
+
+    private async void Root_Drop(object sender, DragEventArgs e)
+    {
+        if (!MainWindow.CanAcceptDroppedLink(e.DataView))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var link = await MainWindow.ReadDroppedLinkAsync(e.DataView);
+        if (link is not null)
+        {
+            await _mainWindow.AddDroppedLinkAsync(link);
+        }
+    }
 
     private void EscapeAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {

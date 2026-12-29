@@ -35,7 +35,7 @@ SideHos registers a real Windows **AppBar** with the shell. Maximized windows sh
 - **FFmpeg remux** – recordings download HLS segments locally and remux to MP4 with `ffmpeg` (`SIDEHOS_FFMPEG`/`SHOWMO_FFMPEG` or `PATH`). If FFmpeg is missing, the favorites sheet offers **Install with WinGet** (`Gyan.FFmpeg`).
 - **Single instance** – launching a second copy while SideHos is in the tray restores and focuses the running panel.
 - **Pause on play** – optional behavior (on by default) that pauses the other videos when one starts. Turn it off to play several videos at once.
-- **Manual URLs** – paste a direct video, HLS (`.m3u8`), or DASH (`.mpd`) URL directly in the panel.
+- **Manual URLs and drag-and-drop** – paste a direct video, HLS (`.m3u8`), or DASH (`.mpd`) URL directly in the panel, or drag a link anywhere onto the panel or the maximized view. Supported room links are resolved automatically; direct video, HLS, and DASH links are added as streams.
 
 ## Requirements
 

@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -69,6 +71,10 @@ public partial class MainWindow : Window
         Closed += Window_Closed;
         _subclassProc = WndProc;
         NativeMethods.SetWindowSubclass(_hwnd, _subclassProc, (UIntPtr)1, IntPtr.Zero);
+
+        // Accept links dropped anywhere on the panel, including over controls.
+        Root.AddHandler(UIElement.DragOverEvent, new DragEventHandler(Root_DragOver), true);
+        Root.AddHandler(UIElement.DropEvent, new DragEventHandler(Root_Drop), true);
 
         ApplyLayout();
     }
@@ -542,6 +548,88 @@ public partial class MainWindow : Window
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private static readonly Regex HttpLinkRegex = new(
+        @"https?://[^\s<>""']+",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static bool CanAcceptDroppedLink(DataPackageView view)
+        => view.Contains(StandardDataFormats.WebLink) || view.Contains(StandardDataFormats.Text);
+
+    private void Root_DragOver(object sender, DragEventArgs e)
+    {
+        e.AcceptedOperation = CanAcceptDroppedLink(e.DataView)
+            ? DataPackageOperation.Copy
+            : DataPackageOperation.None;
+        e.Handled = true;
+    }
+
+    private async void Root_Drop(object sender, DragEventArgs e)
+    {
+        if (!CanAcceptDroppedLink(e.DataView))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var link = await ReadDroppedLinkAsync(e.DataView);
+        if (link is not null)
+        {
+            await _viewModel.AddLinkAsync(link);
+        }
+    }
+
+    /// <summary>Reads a web link or the first http(s) link in dropped text.</summary>
+    internal static async Task<string?> ReadDroppedLinkAsync(DataPackageView view)
+    {
+        if (view.Contains(StandardDataFormats.WebLink))
+        {
+            try
+            {
+                var uri = await view.GetWebLinkAsync();
+                if (uri is not null && IsHttpLink(uri))
+                {
+                    return uri.AbsoluteUri;
+                }
+            }
+            catch
+            {
+                // Fall back to dropped text.
+            }
+        }
+
+        if (view.Contains(StandardDataFormats.Text))
+        {
+            try
+            {
+                var text = await view.GetTextAsync();
+                var match = HttpLinkRegex.Match(text ?? string.Empty);
+                while (match.Success)
+                {
+                    var candidate = match.Value.TrimEnd('.', ',', ';', ')', ']', '}');
+                    if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && IsHttpLink(uri))
+                    {
+                        return uri.AbsoluteUri;
+                    }
+
+                    match = match.NextMatch();
+                }
+            }
+            catch
+            {
+                // Ignore unreadable drag data.
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsHttpLink(Uri uri)
+        => !string.IsNullOrEmpty(uri.Host) &&
+           (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+            uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+
+    internal Task AddDroppedLinkAsync(string link) => _viewModel.AddLinkAsync(link);
 
     private void Window_Closed(object sender, WindowEventArgs args)
     {

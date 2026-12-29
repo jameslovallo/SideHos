@@ -6,6 +6,7 @@
     <Grid x:Name="Root"
           Background="Black"
           RequestedTheme="Dark"
+          AllowDrop="True"
           Loaded="Root_Loaded"
           SizeChanged="Root_SizeChanged">
         <Grid.KeyboardAccelerators>

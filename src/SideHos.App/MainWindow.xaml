@@ -7,6 +7,7 @@
     <Grid x:Name="Root"
           Background="{StaticResource BgBrush}"
           RequestedTheme="Dark"
+          AllowDrop="True"
           Loaded="Root_Loaded">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked" />
@@ -21,7 +22,8 @@
                 Background="{StaticResource TitleBarBrush}"
                 BorderBrush="{StaticResource CardBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="8,6">
+                Padding="8,6"
+                AllowDrop="True">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -55,6 +57,7 @@
         <ScrollViewer Grid.Row="1"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
+                      AllowDrop="True"
                       Visibility="{Binding IsVideoStackVisible, Converter={StaticResource BoolToVis}}">
             <StackPanel Margin="8,8,2,14">
                 <ItemsControl ItemsSource="{Binding Videos}">
@@ -111,6 +114,7 @@
                 Grid.Row="0"
                 Grid.RowSpan="2"
                 Background="{StaticResource BgBrush}"
+                AllowDrop="True"
                 Visibility="{Binding IsSidebarOpen, Converter={StaticResource BoolToVis}}">
             <Grid>
                 <Grid.RowDefinitions>
