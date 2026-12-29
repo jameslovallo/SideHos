@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
@@ -19,6 +20,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     private const string PauseGlyphCode = "\uE769";
     private const string VolumeGlyphCode = "\uE767";
     private const string MuteGlyphCode = "\uE74F";
+    private const string HeartGlyphCode = "\uEB51";
+    private const string HeartFillGlyphCode = "\uEB52";
 
     private readonly PlaybackService _playback;
     private readonly StreamSessionRegistry _registry;
@@ -27,12 +30,20 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly MediaPlayer _player;
     private readonly bool? _isLiveHint;
+    private readonly Action<VideoItemViewModel>? _toggleFavorite;
+    private readonly Action<VideoItemViewModel>? _toggleRecord;
+    private readonly Action<VideoItemViewModel>? _openMaximized;
 
     private bool _viewReady;
     private bool _started;
     private bool _disposed;
     private bool _isSeeking;
     private bool _pausedForTray;
+    private bool _pausedForMaximized;
+    private bool _isFavorite;
+    private bool _canFavorite;
+    private bool _isRecording;
+    private string _recordingStatus = string.Empty;
     private bool _isPlaying;
     private bool _isPaused;
     private bool _isBuffering;
@@ -50,11 +61,17 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         PlaybackService playback,
         StreamSessionRegistry registry,
         string apiBaseUrl,
-        NormalizedVideoRequest request)
+        NormalizedVideoRequest request,
+        Action<VideoItemViewModel>? toggleFavorite = null,
+        Action<VideoItemViewModel>? toggleRecord = null,
+        Action<VideoItemViewModel>? openMaximized = null)
     {
         _playback = playback;
         _registry = registry;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        _toggleFavorite = toggleFavorite;
+        _toggleRecord = toggleRecord;
+        _openMaximized = openMaximized;
 
         Id = Guid.NewGuid().ToString("N")[..12];
         Title = request.Title;
@@ -63,6 +80,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         Host = request.Url.Host;
         SourceUrl = request.Url.AbsoluteUri;
         PageUrl = request.PageUrl?.AbsoluteUri;
+        RefererUrl = request.Referer?.AbsoluteUri ?? PageUrl;
+        Request = request;
         IsHlsOrDash = request.Kind is StreamKind.Hls or StreamKind.Dash;
         _isLiveHint = request.IsLive;
 
@@ -98,6 +117,10 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
 
         TogglePlayCommand = new RelayCommand(TogglePlay);
         ToggleMuteCommand = new RelayCommand(ToggleMute);
+        ToggleFavoriteCommand = new RelayCommand(ToggleFavorite, () => CanFavorite);
+        ToggleRecordCommand = new RelayCommand(ToggleRecord);
+        OpenPageCommand = new RelayCommand(OpenPage);
+        OpenMaximizedCommand = new RelayCommand(RequestMaximize);
         CloseCommand = new RelayCommand(() => CloseRequested?.Invoke(this, this));
         RetryCommand = new RelayCommand(Retry);
         Autoplay = request.Autoplay;
@@ -117,6 +140,8 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     public string Host { get; }
     public string SourceUrl { get; }
     public string? PageUrl { get; }
+    public string? RefererUrl { get; }
+    public NormalizedVideoRequest Request { get; }
     public bool Autoplay { get; }
 
     public MediaPlayer MediaPlayer => _player;
@@ -124,6 +149,10 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
 
     public RelayCommand TogglePlayCommand { get; }
     public RelayCommand ToggleMuteCommand { get; }
+    public RelayCommand ToggleFavoriteCommand { get; }
+    public RelayCommand ToggleRecordCommand { get; }
+    public RelayCommand OpenPageCommand { get; }
+    public RelayCommand OpenMaximizedCommand { get; }
     public RelayCommand CloseCommand { get; }
     public RelayCommand RetryCommand { get; }
 
@@ -229,6 +258,52 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     public string PlayPauseGlyph => IsPlaybackActive ? PauseGlyphCode : PlayGlyphCode;
     public string MuteGlyph => IsMuted || Volume == 0 ? MuteGlyphCode : VolumeGlyphCode;
 
+    public bool IsFavorite
+    {
+        get => _isFavorite;
+        private set
+        {
+            if (SetProperty(ref _isFavorite, value))
+            {
+                OnPropertyChanged(nameof(FavoriteGlyph));
+            }
+        }
+    }
+
+    public bool CanFavorite
+    {
+        get => _canFavorite;
+        private set
+        {
+            if (SetProperty(ref _canFavorite, value))
+            {
+                ToggleFavoriteCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string FavoriteGlyph => IsFavorite ? HeartFillGlyphCode : HeartGlyphCode;
+
+    public bool IsRecording
+    {
+        get => _isRecording;
+        private set
+        {
+            if (SetProperty(ref _isRecording, value))
+            {
+                OnPropertyChanged(nameof(RecordLabel));
+            }
+        }
+    }
+
+    public string RecordingStatus
+    {
+        get => _recordingStatus;
+        private set => SetProperty(ref _recordingStatus, value);
+    }
+
+    public string RecordLabel => IsRecording ? "Stop" : "Record";
+
     public double PositionSeconds
     {
         get => _positionSeconds;
@@ -267,6 +342,11 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
 
     /// <summary>Shows the seek/progress row only for pre-recorded videos.</summary>
     public bool ShowProgress => !IsLive && (_isLiveHint == false || _durationSeconds > 0);
+
+    /// <summary>Live HLS streams show Record/Stop instead of pause.</summary>
+    public bool ShowRecordButton => IsLive && Kind == StreamKind.Hls;
+
+    public bool ShowPlayPauseButton => !ShowRecordButton;
 
     public int Volume
     {
@@ -321,6 +401,90 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         if (Autoplay && !_started && !_disposed)
         {
             StartPlayback();
+        }
+    }
+
+    /// <summary>Updates the favorite heart on this card from the favorites list.</summary>
+    public void SetFavoriteState(bool isFavorite, bool canFavorite)
+    {
+        CanFavorite = canFavorite;
+        IsFavorite = isFavorite;
+    }
+
+    public void SetRecording(bool recording) => IsRecording = recording;
+
+    public void SetRecordingStatus(string status) => RecordingStatus = status;
+
+    /// <summary>Makes the player crop and fill a surface with the given aspect ratio (object-cover).</summary>
+    public void SetCropGeometry(double width, double height)
+    {
+        if (_disposed || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var w = Math.Max(1, (int)Math.Round(width));
+            var h = Math.Max(1, (int)Math.Round(height));
+            var divisor = GreatestCommonDivisor(w, h);
+            _player.CropGeometry = $"{w / divisor}:{h / divisor}";
+        }
+        catch (Exception)
+        {
+            // Cropping is cosmetic; keep playing if the native player rejects it.
+        }
+    }
+
+    private static int GreatestCommonDivisor(int a, int b)
+    {
+        while (b != 0)
+        {
+            (a, b) = (b, a % b);
+        }
+
+        return Math.Max(1, a);
+    }
+
+    /// <summary>Pauses the sidebar card while its stream plays in the maximized view.</summary>
+    public void PauseForMaximized()
+    {
+        if (_disposed || _pausedForMaximized || HasError || IsEnded || IsPaused)
+        {
+            return;
+        }
+
+        if (!IsPlaying && !IsBuffering && !IsStarting)
+        {
+            return;
+        }
+
+        _pausedForMaximized = true;
+        try
+        {
+            _player.SetPause(true);
+        }
+        catch (Exception)
+        {
+            _pausedForMaximized = false;
+        }
+    }
+
+    public void ResumeFromMaximized()
+    {
+        if (_disposed || !_pausedForMaximized)
+        {
+            return;
+        }
+
+        _pausedForMaximized = false;
+        try
+        {
+            _player.SetPause(false);
+        }
+        catch (Exception)
+        {
+            // The stream may already be closing.
         }
     }
 
@@ -467,6 +631,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
 
         _started = true;
         _pausedForTray = false;
+        _pausedForMaximized = false;
         HasError = false;
         ErrorMessage = string.Empty;
         IsEnded = false;
@@ -479,6 +644,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSeek));
         OnPropertyChanged(nameof(IsLive));
         OnPropertyChanged(nameof(ShowProgress));
+        RaiseLiveDerived();
 
         // Tell the coordinator before LibVLC starts so it can pause the other
         // players first; otherwise two simultaneous autoplays can pause each
@@ -512,6 +678,37 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void ToggleFavorite() => _toggleFavorite?.Invoke(this);
+
+    private void ToggleRecord() => _toggleRecord?.Invoke(this);
+
+    private void RequestMaximize() => _openMaximized?.Invoke(this);
+
+    private void OpenPage()
+    {
+        var url = PageUrl ?? SourceUrl;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception)
+        {
+            // The default browser could not be opened.
+        }
+    }
+
+    private void RaiseLiveDerived()
+    {
+        OnPropertyChanged(nameof(ShowRecordButton));
+        OnPropertyChanged(nameof(ShowPlayPauseButton));
+    }
+
     private void ToggleMute()
     {
         if (_disposed)
@@ -535,6 +732,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
     {
         _started = false;
         _pausedForTray = false;
+        _pausedForMaximized = false;
         IsStarting = false;
         IsBuffering = false;
         IsPlaying = false;
@@ -589,6 +787,7 @@ public sealed class VideoItemViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSeek));
         OnPropertyChanged(nameof(IsLive));
         OnPropertyChanged(nameof(ShowProgress));
+        RaiseLiveDerived();
     }
 
     private void OnUi(Action action)

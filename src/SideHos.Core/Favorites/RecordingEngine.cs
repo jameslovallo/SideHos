@@ -76,13 +76,63 @@ public sealed class RecordingEngine : IDisposable
 
     public static bool FfmpegAvailable => FindFfmpeg() is not null;
 
+    private sealed record RecordingJob(
+        string Key,
+        string SiteId,
+        string SiteName,
+        string Name,
+        string Referer,
+        Func<CancellationToken, Task<IReadOnlyList<HlsVariant>>> GetVariants);
+
     public bool Start(RoomInfo room, uint targetHeight, string outputPath, Action<string>? status)
     {
         ArgumentNullException.ThrowIfNull(room);
+        var job = new RecordingJob(
+            room.Key,
+            room.SiteId,
+            room.SiteName,
+            room.Name,
+            room.Url,
+            ct => _resolver.GetVariantsAsync(room, ct));
+        return StartJob(job, targetHeight, outputPath, status);
+    }
+
+    /// <summary>
+    /// Records a direct HLS URL (a media playlist or a master playlist) with
+    /// the same segment download and MP4 combine pipeline used for favorites.
+    /// </summary>
+    public bool StartStream(
+        string key,
+        string siteId,
+        string siteName,
+        string name,
+        string refererUrl,
+        string streamUrl,
+        uint targetHeight,
+        string outputPath,
+        Action<string>? status)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamUrl);
+        var safeSiteId = SanitizePathSegment(siteId, "stream");
+        var safeName = SanitizePathSegment(name, "recording");
+        var safeSiteName = string.IsNullOrWhiteSpace(siteName) ? safeSiteId : siteName.Trim();
+        var job = new RecordingJob(
+            key,
+            safeSiteId,
+            safeSiteName,
+            safeName,
+            refererUrl,
+            ct => ResolveStreamVariantsAsync(streamUrl, refererUrl, ct));
+        return StartJob(job, targetHeight, outputPath, status);
+    }
+
+    private bool StartJob(RecordingJob job, uint targetHeight, string outputPath, Action<string>? status)
+    {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_sessions.TryGetValue(room.Key, out var existing))
+            if (_sessions.TryGetValue(job.Key, out var existing))
             {
                 lock (existing.Gate)
                 {
@@ -96,10 +146,54 @@ public sealed class RecordingEngine : IDisposable
             var stop = new CancellationTokenSource();
             var sessionGate = new object();
             var session = new Session { Stop = stop, Gate = sessionGate };
-            session.Worker = Task.Run(() => RecordAsync(room, targetHeight, outputPath, stop.Token, session, status));
-            _sessions[room.Key] = session;
+            session.Worker = Task.Run(() => RecordAsync(job, targetHeight, outputPath, stop.Token, session, status));
+            _sessions[job.Key] = session;
             return true;
         }
+    }
+
+    private async Task<IReadOnlyList<HlsVariant>> ResolveStreamVariantsAsync(
+        string streamUrl,
+        string refererUrl,
+        CancellationToken ct)
+    {
+        var text = (await GetTextAsync(streamUrl, refererUrl, ct)).TrimStart('\uFEFF');
+        if (!text.TrimStart().StartsWith("#EXTM3U", StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        var variants = SiteResolver.ParseMasterPlaylist(text, streamUrl);
+        if (variants.Count == 0 && text.Contains("#EXTINF", StringComparison.Ordinal))
+        {
+            variants.Add(new HlsVariant { Url = streamUrl });
+        }
+
+        return variants;
+    }
+
+    private static string SanitizePathSegment(string? value, string fallback)
+    {
+        var trimmed = value?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+        {
+            return fallback;
+        }
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var builder = new StringBuilder(trimmed.Length);
+        foreach (var ch in trimmed)
+        {
+            builder.Append(invalid.Contains(ch) || ch is ':' or '*' or '?' or '"' or '<' or '>' or '|' ? '_' : ch);
+        }
+
+        var cleaned = builder.ToString().Trim().TrimEnd('.');
+        if (cleaned.Length > 80)
+        {
+            cleaned = cleaned[..80].Trim();
+        }
+
+        return cleaned.Length == 0 ? fallback : cleaned;
     }
 
     public bool Stop(string roomKey)
@@ -165,7 +259,7 @@ public sealed class RecordingEngine : IDisposable
     }
 
     private async Task RecordAsync(
-        RoomInfo room,
+        RecordingJob job,
         uint targetHeight,
         string outputPath,
         CancellationToken stopToken,
@@ -174,24 +268,25 @@ public sealed class RecordingEngine : IDisposable
     {
         try
         {
-            var variants = await _resolver.GetVariantsAsync(room, stopToken);
+            var variants = await job.GetVariants(stopToken);
             var selected = SiteResolver.SelectVariant(variants, targetHeight) ?? variants.FirstOrDefault();
             if (selected is null)
             {
-                throw new InvalidOperationException("The room is offline or did not provide a playable stream.");
+                throw new InvalidOperationException("The stream is offline or did not provide a playable stream.");
             }
 
             var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             var outputRoot = string.IsNullOrWhiteSpace(outputPath)
                 ? FavoritesSettings.DefaultOutputPath
                 : outputPath;
-            var recordingDir = Path.Combine(outputRoot, room.SiteId, room.Name, timestamp);
+            var recordingDir = Path.Combine(outputRoot, job.SiteId, job.Name, timestamp);
             Directory.CreateDirectory(recordingDir);
             var manifestPath = Path.Combine(recordingDir, "recording.m3u8");
             var savedSegments = new List<(double Duration, string FileName)>();
             var savedUrls = new HashSet<string>(StringComparer.Ordinal);
             var initializationFile = string.Empty;
-            Notify(status, $"Recording {room.Name} ({room.SiteName}) at {selected.Height}p.");
+            var qualityText = selected.Height > 0 ? $"at {selected.Height}p" : "at source quality";
+            Notify(status, $"Recording {job.Name} ({job.SiteName}) {qualityText}.");
 
             var streamEnded = false;
             var failure = string.Empty;
@@ -199,7 +294,7 @@ public sealed class RecordingEngine : IDisposable
             {
                 while (!stopToken.IsCancellationRequested)
                 {
-                    var mediaText = await GetTextAsync(selected.Url, room.Url, stopToken);
+                    var mediaText = await GetTextAsync(selected.Url, job.Referer, stopToken);
                     var media = MediaPlaylistParser.Parse(mediaText, selected.Url);
                     if (media.Encrypted)
                     {
@@ -208,7 +303,7 @@ public sealed class RecordingEngine : IDisposable
 
                     if (initializationFile.Length == 0 && media.InitializationUrl.Length > 0)
                     {
-                        var bytes = await GetBytesAsync(media.InitializationUrl, room.Url, stopToken);
+                        var bytes = await GetBytesAsync(media.InitializationUrl, job.Referer, stopToken);
                         initializationFile = "init" + SegmentExtension(media.InitializationUrl);
                         await WriteBytesAsync(Path.Combine(recordingDir, initializationFile), bytes, stopToken);
                     }
@@ -225,7 +320,7 @@ public sealed class RecordingEngine : IDisposable
                             continue;
                         }
 
-                        var bytes = await GetBytesAsync(segment.Url, room.Url, stopToken);
+                        var bytes = await GetBytesAsync(segment.Url, job.Referer, stopToken);
                         var filename = $"segment_{savedSegments.Count}{SegmentExtension(segment.Url)}";
                         await WriteBytesAsync(Path.Combine(recordingDir, filename), bytes, stopToken);
                         savedSegments.Add((segment.Duration, filename));
@@ -270,7 +365,7 @@ public sealed class RecordingEngine : IDisposable
                 {
                     await File.AppendAllTextAsync(manifestPath, "#EXT-X-ENDLIST\n", CancellationToken.None);
                     Notify(status, $"Combining {savedSegments.Count} stream segments into an MP4...");
-                    var destination = Path.Combine(outputRoot, room.SiteId, room.Name, $"{room.Name}-{timestamp}.mp4");
+                    var destination = Path.Combine(outputRoot, job.SiteId, job.Name, $"{job.Name}-{timestamp}.mp4");
                     var result = CombineSegments(recordingDir, manifestPath, initializationFile, savedSegments, destination);
                     combined = result.Converted;
                     if (combined)

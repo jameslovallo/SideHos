@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Focusable="False">
     <!-- Shown in a transparent window over the video only while the pointer is on it. -->
-    <Grid Background="#01000000">
+    <Grid Background="#01000000" MouseLeftButtonDown="Overlay_MouseLeftButtonDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -11,35 +11,56 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Heading top left, close top right -->
+        <!-- Title top left (opens page), favorite + close top right -->
         <Grid Grid.Row="0" Margin="8,8,8,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Border Grid.Column="0"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
-                    Background="#99000000"
-                    CornerRadius="7"
-                    Padding="8,4"
-                    Margin="0,0,6,0">
+            <Button Grid.Column="0"
+                    Style="{StaticResource OverlayButtonStyle}"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Command="{Binding OpenPageCommand}"
+                    ToolTip="{Binding SourceUrl}">
                 <TextBlock Text="{Binding Title}"
-                           ToolTip="{Binding SourceUrl}"
                            FontSize="13"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource WhiteBrush}"
                            TextTrimming="CharacterEllipsis" />
-            </Border>
+            </Button>
             <Button Grid.Column="1"
+                    Style="{StaticResource OverlayButtonStyle}"
+                    Width="28"
+                    Height="28"
+                    Padding="0"
+                    Margin="6,0,0,0"
+                    Command="{Binding ToggleFavoriteCommand}"
+                    ToolTip="Toggle automatic favorite recording">
+                <TextBlock Text="{Binding FavoriteGlyph}"
+                           FontFamily="{StaticResource IconFont}"
+                           FontSize="14">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{StaticResource WhiteBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource DangerStrongBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Button>
+            <Button Grid.Column="2"
                     Style="{StaticResource WindowCloseButtonStyle}"
                     Width="28"
                     Height="28"
                     FontSize="11"
                     Background="#99000000"
                     Foreground="{StaticResource WhiteBrush}"
-                    VerticalAlignment="Top"
-                    HorizontalAlignment="Right"
+                    Margin="6,0,0,0"
                     Content="&#xE8BB;"
                     Command="{Binding CloseCommand}"
                     ToolTip="Close video" />
@@ -83,7 +104,7 @@
             </Grid>
         </Border>
 
-        <!-- Play/pause bottom left, volume bottom right -->
+        <!-- Bottom left: Record / Stop for live HLS, play/pause otherwise. Bottom right: mute only. -->
         <Grid Grid.Row="3" Margin="8,6,8,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -94,32 +115,43 @@
                     Style="{StaticResource AccentRoundButtonStyle}"
                     Content="{Binding PlayPauseGlyph}"
                     Command="{Binding TogglePlayCommand}"
-                    ToolTip="Play or pause" />
-            <Border Grid.Column="2"
-                    Background="#99000000"
-                    CornerRadius="14"
-                    Padding="3,0,6,0"
-                    VerticalAlignment="Center">
+                    ToolTip="Play or pause"
+                    Visibility="{Binding ShowPlayPauseButton, Converter={StaticResource BoolToVis}}" />
+            <Button Grid.Column="0"
+                    Style="{StaticResource OverlayButtonStyle}"
+                    Command="{Binding ToggleRecordCommand}"
+                    ToolTip="{Binding RecordingStatus}"
+                    Visibility="{Binding ShowRecordButton, Converter={StaticResource BoolToVis}}">
                 <StackPanel Orientation="Horizontal">
-                    <Button Style="{StaticResource IconButtonStyle}"
-                            Width="28"
-                            Height="28"
-                            FontSize="13"
-                            Background="Transparent"
-                            Foreground="{StaticResource WhiteBrush}"
-                            Content="{Binding MuteGlyph}"
-                            Command="{Binding ToggleMuteCommand}"
-                            ToolTip="Mute or unmute" />
-                    <Slider Width="68"
-                            Minimum="0"
-                            Maximum="100"
-                            Value="{Binding Volume, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                            Style="{StaticResource SideHosSliderStyle}"
-                            VerticalAlignment="Center"
-                            Margin="4,0,0,0"
-                            ToolTip="Volume" />
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{StaticResource DangerStrongBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsRecording}" Value="True">
+                                        <Setter Property="Fill" Value="{StaticResource WhiteBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="{Binding RecordLabel}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource WhiteBrush}"
+                               VerticalAlignment="Center" />
                 </StackPanel>
-            </Border>
+            </Button>
+            <Button Grid.Column="2"
+                    Style="{StaticResource OverlayButtonStyle}"
+                    Width="28"
+                    Height="28"
+                    Padding="0"
+                    FontFamily="{StaticResource IconFont}"
+                    FontSize="13"
+                    Content="{Binding MuteGlyph}"
+                    Command="{Binding ToggleMuteCommand}"
+                    ToolTip="Mute or unmute" />
         </Grid>
     </Grid>
 </UserControl>

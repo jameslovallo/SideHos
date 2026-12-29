@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using SideHos.App.Models;
 using SideHos.App.Services;
 using SideHos.App.ViewModels;
+using SideHos.App.Views;
 
 namespace SideHos.App;
 
@@ -34,6 +35,8 @@ public partial class MainWindow : Window
     private bool _isHiddenToTray;
     private bool _appBarFailureShown;
     private bool _displaysRefreshPending;
+    private MaximizedWindow? _maximizedWindow;
+    private VideoItemViewModel? _maximizedSource;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -43,6 +46,7 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         viewModel.LayoutChanged += OnLayoutChanged;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        viewModel.MaximizeRequested += OnMaximizeRequested;
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
     }
@@ -150,6 +154,7 @@ public partial class MainWindow : Window
         }
 
         _isHiddenToTray = true;
+        _maximizedWindow?.Close();
         _viewModel.PausePlaybackForTray();
 
         // Release the reserved desktop strip while the panel is hidden so
@@ -284,10 +289,98 @@ public partial class MainWindow : Window
             NativeMethods.SWP_NOOWNERZORDER |
             NativeMethods.SWP_NOSENDCHANGING);
 
+        _maximizedWindow?.UpdateBounds();
+
         if (Opacity < 1)
         {
             Opacity = 1;
         }
+    }
+
+    /// <summary>Returns the work area next to the side panel, in physical pixels.</summary>
+    public RECT GetMaximizedAreaPixels()
+    {
+        var display = ResolveDisplay();
+        var screen = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(candidate => candidate.DeviceName == display.Id)
+            ?? System.Windows.Forms.Screen.PrimaryScreen;
+        if (screen is null)
+        {
+            return default;
+        }
+
+        var work = screen.WorkingArea;
+        var scale = display.Scale > 0 ? display.Scale : 1.0;
+        var panelLeft = _hasLockedRect
+            ? _lockedRect.Left
+            : work.Right - (int)Math.Round(_viewModel.PanelWidth * scale);
+        var left = work.Left;
+        var right = Math.Clamp(panelLeft, left + 1, work.Right);
+        return RECT.FromEdges(left, work.Top, right, work.Bottom);
+    }
+
+    private void OnMaximizeRequested(VideoItemViewModel source) => ShowMaximized(source);
+
+    /// <summary>Opens or reuses the borderless maximized player for the selected sidebar video.</summary>
+    public void ShowMaximized(VideoItemViewModel source)
+    {
+        if (_isExiting || _isClosing || _isHiddenToTray || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (_maximizedWindow is null)
+        {
+            var window = new MaximizedWindow(this);
+            window.Closed += OnMaximizedClosed;
+            _maximizedWindow = window;
+            window.Show();
+        }
+
+        if (ReferenceEquals(_maximizedSource, source) && _maximizedWindow.HasVideo)
+        {
+            _maximizedWindow.UpdateBounds();
+            _maximizedWindow.Activate();
+            return;
+        }
+
+        if (!ReferenceEquals(_maximizedSource, source))
+        {
+            _maximizedSource?.ResumeFromMaximized();
+            _maximizedSource = source;
+            source.PauseForMaximized();
+        }
+
+        _maximizedWindow.ShowVideo(_viewModel.CreateMaximizedVideo(source));
+        _maximizedWindow.UpdateBounds();
+        _maximizedWindow.Activate();
+    }
+
+    private void OnMaximizedClosed(object? sender, EventArgs e)
+    {
+        _maximizedWindow = null;
+        _maximizedSource?.ResumeFromMaximized();
+        _maximizedSource = null;
+    }
+
+    private void CloseMaximizedWindow()
+    {
+        var window = _maximizedWindow;
+        _maximizedWindow = null;
+        if (window is not null)
+        {
+            window.Closed -= OnMaximizedClosed;
+            try
+            {
+                window.Close();
+            }
+            catch
+            {
+                // Best effort during shutdown.
+            }
+        }
+
+        _maximizedSource?.ResumeFromMaximized();
+        _maximizedSource = null;
     }
 
     private DisplayOption ResolveDisplay()
@@ -445,6 +538,8 @@ public partial class MainWindow : Window
 
         _viewModel.LayoutChanged -= OnLayoutChanged;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.MaximizeRequested -= OnMaximizeRequested;
+        CloseMaximizedWindow();
 
         if (_tray is not null)
         {
@@ -480,58 +575,20 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (e.Key == Key.Escape && _viewModel.IsSidebarOpen)
         {
-            if (_viewModel.IsFavoritesOpen)
-            {
-                _viewModel.CloseFavoritesCommand.Execute(null);
-                e.Handled = true;
-            }
-            else if (_viewModel.IsSettingsOpen)
-            {
-                _viewModel.CloseSettingsCommand.Execute(null);
-                e.Handled = true;
-            }
-            else if (_viewModel.IsAddPanelOpen)
-            {
-                _viewModel.CloseAddPanelCommand.Execute(null);
-                e.Handled = true;
-            }
+            _viewModel.CloseSidebarCommand.Execute(null);
+            e.Handled = true;
         }
     }
 
-    private void AddUrlTextBox_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void SidebarPanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (AddUrlTextBox.IsVisible)
+        if (SidebarPanel.IsVisible)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
             {
-                AddUrlTextBox.Focus();
-                Keyboard.Focus(AddUrlTextBox);
-            }));
-        }
-    }
-
-    private void FavoritesPanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (FavoritesPanel.IsVisible)
-        {
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
-            {
-                FavoriteUrlTextBox.Focus();
-                Keyboard.Focus(FavoriteUrlTextBox);
-            }));
-        }
-    }
-
-    private void SettingsPanel_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (SettingsPanel.IsVisible)
-        {
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
-            {
-                SettingsPanel.Focus();
-                SettingsCloseButton.Focus();
+                SidebarPanel.Focus();
             }));
         }
     }

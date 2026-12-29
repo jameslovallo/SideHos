@@ -6,26 +6,25 @@
              xmlns:wfi="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
              mc:Ignorable="d"
              d:DesignWidth="380"
-             d:DesignHeight="230"
+             d:DesignHeight="214"
              Focusable="False"
              Loaded="Card_Loaded"
              Unloaded="Card_Unloaded">
-    <Border Background="{StaticResource SurfaceBrush}"
-            BorderBrush="{StaticResource CardBorderBrush}"
-            BorderThickness="1"
+    <!-- The card is only a clipped container; the video fills it edge to edge. -->
+    <Border Background="{StaticResource VideoBackgroundBrush}"
             CornerRadius="14"
-            Padding="10">
-        <!-- Fixed 16:9 video surface. The WinForms host is hidden while an error is shown. -->
+            BorderThickness="0"
+            Padding="0"
+            ClipToBounds="True">
         <Grid x:Name="VideoFrame">
             <Border Height="{Binding ActualWidth, ElementName=VideoFrame, Converter={StaticResource AspectHeight}}"
+                    VerticalAlignment="Top"
                     Background="{StaticResource VideoBackgroundBrush}"
-                    CornerRadius="8"
                     ClipToBounds="True">
                 <Grid>
                     <wfi:WindowsFormsHost x:Name="VideoHost"
                                           Visibility="{Binding HasError, Converter={StaticResource InverseBoolToVis}}" />
                     <Border Background="#11151C"
-                            CornerRadius="8"
                             Padding="16"
                             Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">

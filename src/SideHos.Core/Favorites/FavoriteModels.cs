@@ -41,14 +41,19 @@ public sealed record FavoriteRoomSettings
 public sealed record FavoritesSettings
 {
     public const int DefaultPollIntervalSeconds = 120;
+    public const uint DefaultRecordQuality = 720;
 
     public int PollIntervalSeconds { get; init; } = DefaultPollIntervalSeconds;
+
+    /// <summary>Default quality for new favorite rooms and manual stream recordings.</summary>
+    public uint DefaultQuality { get; init; } = DefaultRecordQuality;
     public string OutputPath { get; init; } = string.Empty;
     public List<FavoriteRoomSettings> Rooms { get; init; } = [];
 
     public FavoritesSettings Normalize() => this with
     {
         PollIntervalSeconds = PollIntervalSeconds <= 0 ? DefaultPollIntervalSeconds : PollIntervalSeconds,
+        DefaultQuality = NormalizeQuality(DefaultQuality),
         OutputPath = string.IsNullOrWhiteSpace(OutputPath) ? DefaultOutputPath : OutputPath.Trim(),
         Rooms = Rooms
             .Where(room => !string.IsNullOrWhiteSpace(room.Url))
@@ -68,5 +73,14 @@ public sealed record FavoritesSettings
         60 => 60,
         300 => 300,
         _ => DefaultPollIntervalSeconds,
+    };
+
+    public static uint NormalizeQuality(uint quality) => quality switch
+    {
+        0 => 0,
+        1080 => 1080,
+        720 => 720,
+        480 => 480,
+        _ => DefaultRecordQuality,
     };
 }

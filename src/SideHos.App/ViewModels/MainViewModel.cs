@@ -39,7 +39,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly RecordingEngine _recorder;
     private readonly DispatcherTimer _pollTimer;
     private FavoritesSettings _favoritesSettings;
-    private bool _isFavoritesOpen;
+    private bool _isSidebarOpen;
+    private uint _defaultQuality = FavoritesSettings.DefaultRecordQuality;
     private bool _favoritesStarted;
     private bool _isCheckingFavorites;
     private bool _installingFfmpeg;
@@ -49,8 +50,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _outputPath = string.Empty;
     private int _pollIntervalIndex = 2;
     private bool _isFfmpegAvailable = true;
-    private bool _isSettingsOpen;
-    private bool _isAddPanelOpen;
     private string _addUrl = string.Empty;
     private string _addError = string.Empty;
     private bool _isAnyPlaying;
@@ -84,8 +83,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _favoritesSettings = _favoritesStore.Load();
         _outputPath = _favoritesSettings.OutputPath;
         _pollIntervalIndex = PollIntervalToIndex(_favoritesSettings.PollIntervalSeconds);
+        _defaultQuality = FavoritesSettings.NormalizeQuality(_favoritesSettings.DefaultQuality);
         _isFfmpegAvailable = RecordingEngine.FfmpegAvailable;
         LoadFavoriteRooms();
+        RefreshRecordingDirectoryChoices();
 
         _pollTimer = new DispatcherTimer
         {
@@ -94,20 +95,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _pollTimer.Tick += OnPollTimerTick;
         _pollTimer.Start();
 
-        OpenSettingsCommand = new RelayCommand(OpenSettings);
-        CloseSettingsCommand = new RelayCommand(CloseSettings);
-        OpenAddPanelCommand = new RelayCommand(OpenAddPanel);
-        CloseAddPanelCommand = new RelayCommand(CloseAddPanel);
+        OpenSidebarCommand = new RelayCommand(OpenSidebar);
+        CloseSidebarCommand = new RelayCommand(CloseSidebar);
         AddManualUrlCommand = new RelayCommand(AddManualUrl);
         RestoreDefaultsCommand = new RelayCommand(RestoreDefaults);
         _pauseAllCommand = new RelayCommand(PauseAll, () => IsAnyPlaying);
-        OpenFavoritesCommand = new RelayCommand(OpenFavorites);
-        CloseFavoritesCommand = new RelayCommand(CloseFavorites);
         AddFavoriteCommand = new RelayCommand(AddFavorite);
-        PickOutputFolderCommand = new RelayCommand(PickOutputFolder);
         InstallFfmpegCommand = new RelayCommand(InstallFfmpeg, () => !_installingFfmpeg && IsFfmpegMissing);
         CheckFavoritesCommand = new RelayCommand(CheckFavoritesNow, () => Favorites.Count > 0 && !_isCheckingFavorites);
     }
+
+    /// <summary>Raised when the user clicks a video card body to open it in the maximized view.</summary>
+    public event Action<VideoItemViewModel>? MaximizeRequested;
 
     /// <summary>Raised when the appbar should be re-reserved (width or display changed).</summary>
     public event Action? LayoutChanged;
@@ -115,18 +114,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<VideoItemViewModel> Videos { get; } = [];
     public ObservableCollection<DisplayOption> Displays { get; }
     public ObservableCollection<FavoriteRoomViewModel> Favorites { get; } = [];
+    public ObservableCollection<string> RecordingDirectoryChoices { get; } = [];
 
-    public RelayCommand OpenSettingsCommand { get; }
-    public RelayCommand CloseSettingsCommand { get; }
-    public RelayCommand OpenAddPanelCommand { get; }
-    public RelayCommand CloseAddPanelCommand { get; }
+    public RelayCommand OpenSidebarCommand { get; }
+    public RelayCommand CloseSidebarCommand { get; }
     public RelayCommand AddManualUrlCommand { get; }
     public RelayCommand RestoreDefaultsCommand { get; }
     public RelayCommand PauseAllCommand => _pauseAllCommand;
-    public RelayCommand OpenFavoritesCommand { get; }
-    public RelayCommand CloseFavoritesCommand { get; }
     public RelayCommand AddFavoriteCommand { get; }
-    public RelayCommand PickOutputFolderCommand { get; }
     public RelayCommand InstallFfmpegCommand { get; }
     public RelayCommand CheckFavoritesCommand { get; }
 
@@ -210,57 +205,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public int VideoCount => Videos.Count;
     public bool IsAnyPlaying => _isAnyPlaying;
 
-    public bool IsSettingsOpen
+    public bool IsSidebarOpen
     {
-        get => _isSettingsOpen;
+        get => _isSidebarOpen;
         set
         {
-            var changed = SetProperty(ref _isSettingsOpen, value);
-            if (changed && value)
-            {
-                IsAddPanelOpen = false;
-                IsFavoritesOpen = false;
-            }
-
-            if (changed)
-            {
-                OnPropertyChanged(nameof(IsVideoStackVisible));
-            }
-        }
-    }
-
-    public bool IsAddPanelOpen
-    {
-        get => _isAddPanelOpen;
-        set
-        {
-            var changed = SetProperty(ref _isAddPanelOpen, value);
-            if (changed && value)
-            {
-                IsSettingsOpen = false;
-                IsFavoritesOpen = false;
-            }
-
-            if (changed)
-            {
-                OnPropertyChanged(nameof(IsVideoStackVisible));
-            }
-        }
-    }
-
-    public bool IsFavoritesOpen
-    {
-        get => _isFavoritesOpen;
-        set
-        {
-            var changed = SetProperty(ref _isFavoritesOpen, value);
-            if (changed && value)
-            {
-                IsSettingsOpen = false;
-                IsAddPanelOpen = false;
-            }
-
-            if (changed)
+            if (SetProperty(ref _isSidebarOpen, value))
             {
                 OnPropertyChanged(nameof(IsVideoStackVisible));
             }
@@ -269,14 +219,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The native video surfaces sit in their own HWNDs, which always render
-    /// above WPF content. Collapse the stack while a sheet covers it so videos
-    /// never bleed through the settings, favorites or add-URL overlay.
+    /// above WPF content. Collapse the stack while the sidebar covers it so
+    /// videos never bleed through.
     /// </summary>
-    public bool IsVideoStackVisible => !IsSettingsOpen && !IsAddPanelOpen && !IsFavoritesOpen;
+    public bool IsVideoStackVisible => !IsSidebarOpen;
 
     public bool HasFavorites => Favorites.Count > 0;
     public bool HasNoFavorites => Favorites.Count == 0;
-    public int ActiveRecordings => Favorites.Count(room => room.Recording);
+    public int ActiveRecordings => Favorites.Count(room => room.Recording) + Videos.Count(item => item.IsRecording);
 
     public string NewFavoriteUrl
     {
@@ -340,6 +290,97 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private static readonly uint[] RecordingQualities = [0, 1080, 720, 480];
+    private static readonly string[] RecordingQualityLabels = ["Auto", "1080p", "720p", "480p"];
+
+    public IReadOnlyList<string> RecordingQualityChoices => RecordingQualityLabels;
+
+    /// <summary>Default recording quality for new favorite rooms and Record/Stop cards.</summary>
+    public uint DefaultQuality => _defaultQuality;
+
+    public int DefaultQualityIndex
+    {
+        get => QualityToIndex(_defaultQuality);
+        set
+        {
+            var clamped = Math.Clamp(value, 0, RecordingQualities.Length - 1);
+            var quality = RecordingQualities[clamped];
+            if (_defaultQuality == quality)
+            {
+                return;
+            }
+
+            _defaultQuality = quality;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DefaultQuality));
+            SaveFavorites();
+        }
+    }
+
+    private static int QualityToIndex(uint quality) => quality switch
+    {
+        1080 => 1,
+        720 => 2,
+        480 => 3,
+        _ => 0,
+    };
+
+    private const string DefaultDirectoryLabel = "~/Videos/SideHos";
+    private const string ChooseDirectoryLabel = "Choose folder…";
+
+    /// <summary>Index of the selected recording directory in the settings dropdown.</summary>
+    public int RecordingDirectoryIndex
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(OutputPath) ||
+                string.Equals(OutputPath, FavoritesSettings.DefaultOutputPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            return 1;
+        }
+        set
+        {
+            if (value < 0 || value >= RecordingDirectoryChoices.Count)
+            {
+                return;
+            }
+
+            if (value == RecordingDirectoryChoices.Count - 1)
+            {
+                PickOutputFolder();
+                OnPropertyChanged();
+                return;
+            }
+
+            var path = value == 0 ? FavoritesSettings.DefaultOutputPath : RecordingDirectoryChoices[value];
+            if (string.Equals(path, OutputPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            OutputPath = path;
+            RefreshRecordingDirectoryChoices();
+            SaveFavorites();
+        }
+    }
+
+    private void RefreshRecordingDirectoryChoices()
+    {
+        RecordingDirectoryChoices.Clear();
+        RecordingDirectoryChoices.Add(DefaultDirectoryLabel);
+        if (!string.IsNullOrWhiteSpace(OutputPath) &&
+            !string.Equals(OutputPath, FavoritesSettings.DefaultOutputPath, StringComparison.OrdinalIgnoreCase))
+        {
+            RecordingDirectoryChoices.Add(OutputPath);
+        }
+
+        RecordingDirectoryChoices.Add(ChooseDirectoryLabel);
+        OnPropertyChanged(nameof(RecordingDirectoryIndex));
+    }
+
     public bool IsFfmpegAvailable
     {
         get => _isFfmpegAvailable;
@@ -360,12 +401,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         get => _addUrl;
         set
         {
-            if (SetProperty(ref _addUrl, value) && AddError.Length > 0)
+            if (!SetProperty(ref _addUrl, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsAddUrlEmpty));
+            if (AddError.Length > 0)
             {
                 AddError = string.Empty;
             }
         }
     }
+
+    public bool IsAddUrlEmpty => string.IsNullOrEmpty(AddUrl);
 
     public string AddError
     {
@@ -492,27 +541,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         LayoutChanged?.Invoke();
     }
 
-    private void OpenSettings()
+    private void OpenSidebar()
     {
-        IsSettingsOpen = true;
+        IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+        IsSidebarOpen = true;
     }
 
-    private void CloseSettings()
+    private void CloseSidebar()
     {
-        IsSettingsOpen = false;
-    }
-
-    private void OpenAddPanel()
-    {
-        AddUrl = string.Empty;
-        AddError = string.Empty;
-        IsAddPanelOpen = true;
-    }
-
-    private void CloseAddPanel()
-    {
-        IsAddPanelOpen = false;
-        AddError = string.Empty;
+        IsSidebarOpen = false;
     }
 
     private void AddManualUrl()
@@ -542,7 +579,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             CreateVideoItem(video);
             AddUrl = string.Empty;
             AddError = string.Empty;
-            IsAddPanelOpen = false;
         }
         catch (Exception ex)
         {
@@ -616,17 +652,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         await CheckFavoritesAsync();
     }
 
-    private void OpenFavorites()
-    {
-        IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
-        IsFavoritesOpen = true;
-    }
-
-    private void CloseFavorites()
-    {
-        IsFavoritesOpen = false;
-    }
-
     private void AddFavorite()
     {
         _ = AddFavoriteAsync();
@@ -659,7 +684,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var item = AddFavoriteViewModel(room, new FavoriteRoomSettings { Url = room.Url, Enabled = true });
+        var item = AddFavoriteViewModel(room, new FavoriteRoomSettings { Url = room.Url, Enabled = true, Quality = _defaultQuality });
         NewFavoriteUrl = string.Empty;
         FavoriteError = string.Empty;
         SaveFavorites();
@@ -874,6 +899,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void OnFavoriteEnabledChanged(FavoriteRoomViewModel room)
     {
         SaveFavorites();
+        RefreshVideoFavoriteStates();
         if (!room.Enabled)
         {
             StopRecording(room);
@@ -912,6 +938,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
             {
                 OutputPath = dialog.FolderName;
+                RefreshRecordingDirectoryChoices();
                 SaveFavorites();
             }
         }
@@ -1020,6 +1047,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _favoritesSettings = new FavoritesSettings
         {
             PollIntervalSeconds = IntervalFromPollIndex(PollIntervalIndex),
+            DefaultQuality = _defaultQuality,
             OutputPath = OutputPath,
             Rooms = Favorites.Select(room => room.ToSettings()).ToList(),
         };
@@ -1039,6 +1067,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasFavorites));
         OnPropertyChanged(nameof(HasNoFavorites));
         RaiseRecordingCountChanged();
+        RefreshVideoFavoriteStates();
         CheckFavoritesCommand.RaiseCanExecuteChanged();
     }
 
@@ -1124,15 +1153,207 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private VideoItemViewModel CreateVideoItem(NormalizedVideoRequest request)
     {
-        var item = new VideoItemViewModel(_playback, _registry, ApiBaseUrl, request);
+        var item = new VideoItemViewModel(
+            _playback,
+            _registry,
+            ApiBaseUrl,
+            request,
+            ToggleFavoriteForVideo,
+            ToggleRecordingForVideo,
+            video => MaximizeRequested?.Invoke(video));
         item.PlaybackRequested += OnItemPlaybackRequested;
         item.PlaybackStarted += OnItemPlaybackStarted;
         item.CloseRequested += OnItemCloseRequested;
         item.PropertyChanged += OnItemPropertyChanged;
         Videos.Add(item);
+        UpdateVideoFavoriteState(item);
 
         RaiseQueueChanged();
         return item;
+    }
+
+    /// <summary>Creates a separate highest-quality player for the maximized view.</summary>
+    public VideoItemViewModel CreateMaximizedVideo(VideoItemViewModel source)
+    {
+        var request = source.Request with { Autoplay = true };
+        var item = new VideoItemViewModel(_playback, _registry, ApiBaseUrl, request);
+        // A very large target height selects the largest, highest-bandwidth variant.
+        item.SetTargetHeight(int.MaxValue);
+        return item;
+    }
+
+    private static RoomInfo? ResolveRoomForVideo(VideoItemViewModel item)
+        => SiteResolver.ParseRoomUrl(item.PageUrl ?? string.Empty)
+           ?? SiteResolver.ParseRoomUrl(item.SourceUrl);
+
+    private void UpdateVideoFavoriteState(VideoItemViewModel item)
+    {
+        var room = ResolveRoomForVideo(item);
+        var favorite = room is null
+            ? null
+            : Favorites.FirstOrDefault(existing =>
+                string.Equals(existing.Room.Key, room.Key, StringComparison.OrdinalIgnoreCase));
+        item.SetFavoriteState(favorite is not null && favorite.Enabled, room is not null);
+    }
+
+    private void RefreshVideoFavoriteStates()
+    {
+        foreach (var item in Videos)
+        {
+            UpdateVideoFavoriteState(item);
+        }
+    }
+
+    private void ToggleFavoriteForVideo(VideoItemViewModel item)
+    {
+        var room = ResolveRoomForVideo(item);
+        if (room is null)
+        {
+            return;
+        }
+
+        var existing = Favorites.FirstOrDefault(favorite =>
+            string.Equals(favorite.Room.Key, room.Key, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            if (!existing.Enabled)
+            {
+                existing.Enabled = true;
+            }
+            else
+            {
+                RemoveFavorite(existing);
+            }
+
+            RefreshVideoFavoriteStates();
+            return;
+        }
+
+        var added = AddFavoriteViewModel(
+            room,
+            new FavoriteRoomSettings { Url = room.Url, Enabled = true, Quality = _defaultQuality });
+        SaveFavorites();
+        RaiseFavoritesChanged();
+        _ = FetchThumbnailAsync(added);
+        _ = CheckFavoriteAsync(added);
+    }
+
+    private readonly Dictionary<string, int> _videoRecordingGenerations = new(StringComparer.OrdinalIgnoreCase);
+
+    private void ToggleRecordingForVideo(VideoItemViewModel item)
+    {
+        if (item.IsRecording)
+        {
+            StopVideoRecording(item);
+        }
+        else
+        {
+            StartVideoRecording(item);
+        }
+    }
+
+    private void StartVideoRecording(VideoItemViewModel item)
+    {
+        if (_disposed || item.IsRecording)
+        {
+            return;
+        }
+
+        if (item.Kind != StreamKind.Hls)
+        {
+            item.SetRecordingStatus("Recording supports HLS streams.");
+            return;
+        }
+
+        IsFfmpegAvailable = RecordingEngine.FfmpegAvailable;
+        if (!IsFfmpegAvailable)
+        {
+            item.SetRecordingStatus("Install FFmpeg to record.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(OutputPath))
+        {
+            item.SetRecordingStatus("Choose a recording folder first.");
+            return;
+        }
+
+        var key = "video:" + item.Id;
+        var generation = _videoRecordingGenerations.GetValueOrDefault(key) + 1;
+        _videoRecordingGenerations[key] = generation;
+        var started = _recorder.StartStream(
+            key,
+            item.Host,
+            item.Title,
+            item.Title,
+            item.RefererUrl ?? item.SourceUrl,
+            item.SourceUrl,
+            _defaultQuality,
+            OutputPath,
+            message => OnVideoRecordingStatus(item, key, generation, message));
+        if (!started)
+        {
+            item.SetRecordingStatus("Recording could not start.");
+            return;
+        }
+
+        item.SetRecording(true);
+        item.SetRecordingStatus("Starting recording...");
+        RaiseRecordingCountChanged();
+    }
+
+    private void StopVideoRecording(VideoItemViewModel item)
+    {
+        var key = "video:" + item.Id;
+        if (item.IsRecording)
+        {
+            _recorder.Stop(key);
+            item.SetRecording(false);
+            item.SetRecordingStatus("Stopping recording...");
+            RaiseRecordingCountChanged();
+        }
+    }
+
+    private void OnVideoRecordingStatus(VideoItemViewModel item, string key, int generation, string message)
+    {
+        _dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_disposed || _videoRecordingGenerations.GetValueOrDefault(key) != generation)
+            {
+                return;
+            }
+
+            item.SetRecordingStatus(message);
+            var isStartNotice = message.StartsWith("Recording ", StringComparison.Ordinal) &&
+                                !message.StartsWith("Recording stopped", StringComparison.Ordinal) &&
+                                !message.StartsWith("Recording failed", StringComparison.Ordinal);
+            if (isStartNotice)
+            {
+                if (!item.IsRecording)
+                {
+                    item.SetRecording(true);
+                    RaiseRecordingCountChanged();
+                }
+
+                return;
+            }
+
+            if (message.StartsWith("Combining ", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var terminal = message.StartsWith("Recording failed:", StringComparison.Ordinal) ||
+                           message.StartsWith("Recording stopped", StringComparison.Ordinal) ||
+                           message.StartsWith("Stream ended", StringComparison.Ordinal) ||
+                           message.Contains("saved to", StringComparison.Ordinal) ||
+                           message.Contains("could be saved", StringComparison.Ordinal);
+            if (terminal && item.IsRecording)
+            {
+                item.SetRecording(false);
+                RaiseRecordingCountChanged();
+            }
+        }));
     }
 
     private void OnItemPlaybackRequested(object? sender, EventArgs e)
@@ -1186,6 +1407,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void OnItemCloseRequested(object? sender, VideoItemViewModel item)
     {
+        StopVideoRecording(item);
+        _videoRecordingGenerations.Remove("video:" + item.Id);
         if (!Videos.Remove(item))
         {
             return;
@@ -1210,6 +1433,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(VideoItemViewModel.IsRecording))
+        {
+            RaiseRecordingCountChanged();
+            return;
+        }
+
         if (e.PropertyName is nameof(VideoItemViewModel.IsPlaybackActive)
             or nameof(VideoItemViewModel.IsPlaying)
             or nameof(VideoItemViewModel.IsBuffering)
@@ -1273,7 +1502,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private PanelSizeDto BuildPanelSize()
     {
-        const int chromeWidthDip = 57; // scrollbar, list margins, card border and padding
+        const int chromeWidthDip = 24; // list margins and scrollbar
         var frameWidthDip = Math.Max(1, PanelWidth - chromeWidthDip);
         var frameHeightDip = Math.Max(1, (int)Math.Round(frameWidthDip * 9.0 / 16.0));
         var scale = _selectedDisplay.Scale > 0 ? _selectedDisplay.Scale : 1.0;
@@ -1404,6 +1633,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             item.Dispose();
         }
 
+        _videoRecordingGenerations.Clear();
         _activeVideo = null;
 
         Videos.Clear();

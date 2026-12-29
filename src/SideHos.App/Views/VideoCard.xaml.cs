@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,9 +40,15 @@ public partial class VideoCard : UserControl
 
     private void Card_Loaded(object sender, RoutedEventArgs e)
     {
+        if (_viewModel is not null)
+        {
+            _viewModel.PropertyChanged -= OnVideoPropertyChanged;
+        }
+
         if (DataContext is VideoItemViewModel viewModel)
         {
             _viewModel = viewModel;
+            viewModel.PropertyChanged += OnVideoPropertyChanged;
             UpdateTargetHeight(viewModel);
             AttachOverlayWindow(viewModel);
             AttachVideoView(viewModel);
@@ -49,6 +56,14 @@ public partial class VideoCard : UserControl
 
         _overlayTimer.Start();
         UpdateOverlay();
+    }
+
+    private void OnVideoPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(VideoItemViewModel.IsPlaying) && _viewModel is not null)
+        {
+            UpdateTargetHeight(_viewModel);
+        }
     }
 
     private void OnVideoFrameSizeChanged(object sender, SizeChangedEventArgs e)
@@ -65,16 +80,19 @@ public partial class VideoCard : UserControl
     /// </summary>
     private void UpdateTargetHeight(VideoItemViewModel viewModel)
     {
+        var width = VideoFrame.ActualWidth;
         var height = VideoFrame.ActualHeight;
-        if (height <= 0 && VideoFrame.ActualWidth > 0)
+        if (height <= 0 && width > 0)
         {
-            height = VideoFrame.ActualWidth * 9.0 / 16.0;
+            height = width * 9.0 / 16.0;
         }
 
         if (height <= 0)
         {
             return;
         }
+
+        viewModel.SetCropGeometry(width > 0 ? width : height * 16.0 / 9.0, height);
 
         var scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
         if (scale <= 0)
@@ -98,12 +116,15 @@ public partial class VideoCard : UserControl
             {
                 Dock = System.Windows.Forms.DockStyle.Fill,
                 BackColor = System.Drawing.Color.Black,
+                Cursor = System.Windows.Forms.Cursors.Hand,
                 MediaPlayer = viewModel.MediaPlayer,
             };
+            videoView.Click += OnVideoViewClick;
 
             _videoView = videoView;
             VideoHost.Child = videoView;
             viewModel.AttachView();
+            UpdateTargetHeight(viewModel);
         }
         catch (Exception ex)
         {
@@ -148,11 +169,19 @@ public partial class VideoCard : UserControl
         };
     }
 
+    private void OnVideoViewClick(object? sender, EventArgs e)
+        => _viewModel?.OpenMaximizedCommand.Execute(null);
+
     private void Card_Unloaded(object sender, RoutedEventArgs e)
     {
         _overlayTimer.Stop();
         DetachVideoView();
         CloseOverlayWindow();
+        if (_viewModel is not null)
+        {
+            _viewModel.PropertyChanged -= OnVideoPropertyChanged;
+        }
+
         _viewModel = null;
     }
 
@@ -168,6 +197,7 @@ public partial class VideoCard : UserControl
 
         try
         {
+            videoView.Click -= OnVideoViewClick;
             VideoHost.Child = null;
         }
         catch (Exception ex)
