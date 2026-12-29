@@ -15,12 +15,23 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Native WinUI title bar with pane toggle, drag region, and system caption buttons. -->
-        <TitleBar x:Name="AppTitleBar"
-                  Grid.Row="0"
-                  Title="SideHos"
-                  IsPaneToggleButtonVisible="True"
-                  PaneToggleRequested="AppTitleBar_PaneToggleRequested" />
+        <!-- Header: settings on the left, close to tray on the right. -->
+        <Grid Grid.Row="0"
+              Padding="4,4"
+              AllowDrop="True">
+            <Button HorizontalAlignment="Left"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    Click="SettingsButton_Click"
+                    ToolTipService.ToolTip="Favorites and settings">
+                <FontIcon Glyph="&#xE713;" />
+            </Button>
+            <Button HorizontalAlignment="Right"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    Click="CloseButton_Click"
+                    ToolTipService.ToolTip="Close to tray">
+                <FontIcon Glyph="&#xE8BB;" />
+            </Button>
+        </Grid>
 
         <!-- Open streams, add input below the last stream, then live favorites -->
         <ScrollViewer Grid.Row="1"

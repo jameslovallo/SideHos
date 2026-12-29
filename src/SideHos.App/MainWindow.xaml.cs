@@ -60,15 +60,15 @@ public partial class MainWindow : Window
 
         AppWindow.Title = "SideHos";
         SystemBackdrop = new MicaBackdrop();
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
+            presenter.SetBorderAndTitleBar(false, false);
             presenter.IsResizable = false;
             presenter.IsMaximizable = false;
             presenter.IsMinimizable = true;
             presenter.IsAlwaysOnTop = true;
         }
+        NativeMethods.RemoveWindowFrame(_hwnd);
 
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
@@ -677,13 +677,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AppTitleBar_PaneToggleRequested(TitleBar sender, object args)
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
         var command = _viewModel.IsSidebarOpen
             ? _viewModel.CloseSidebarCommand
             : _viewModel.OpenSidebarCommand;
         command.Execute(null);
     }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => HideToTray();
 
     private void EscapeAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
