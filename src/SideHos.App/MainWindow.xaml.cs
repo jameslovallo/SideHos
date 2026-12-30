@@ -159,6 +159,7 @@ public partial class MainWindow : Window
         }
 
         _isHiddenToTray = false;
+        NativeMethods.HideFromTaskbar(_hwnd);
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOW);
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_RESTORE);
 

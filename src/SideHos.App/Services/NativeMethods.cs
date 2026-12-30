@@ -77,11 +77,14 @@ internal static class NativeMethods
     public const int SC_MAXIMIZE = 0xF030;
 
     public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
     public const int GWLP_HWNDPARENT = -8;
     public const long WS_DLGFRAME = 0x00400000;
     public const long WS_THICKFRAME = 0x00040000;
     public const long WS_BORDER = 0x00800000;
     public const long WS_CAPTION = 0x00C00000;
+    public const long WS_EX_TOOLWINDOW = 0x00000080;
+    public const long WS_EX_APPWINDOW = 0x00040000;
 
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWA_BORDER_COLOR = 34;
@@ -142,10 +145,13 @@ internal static class NativeMethods
 
     /// <summary>
     /// Removes the frame, the DWM border, and the rounded corners WinUI leaves
-    /// on a borderless window, so the window fills its full rectangle.
+    /// on a borderless window, so the window fills its full rectangle. Also
+    /// hides the window from the taskbar so SideHos only shows in the tray.
     /// </summary>
     public static void RemoveWindowFrame(IntPtr hWnd)
     {
+        HideFromTaskbar(hWnd);
+
         var style = GetWindowLongPtr(hWnd, GWL_STYLE).ToInt64();
         style &= ~(WS_DLGFRAME | WS_BORDER | WS_CAPTION | WS_THICKFRAME);
         SetWindowLongPtr(hWnd, GWL_STYLE, new IntPtr(style));
@@ -156,6 +162,30 @@ internal static class NativeMethods
         var border = DWMWA_COLOR_NONE;
         DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
 
+        SetWindowPos(
+            hWnd,
+            IntPtr.Zero,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    /// <summary>
+    /// Marks the window as a tool window so Windows never shows a taskbar
+    /// button or an Alt+Tab entry for it. SideHos only uses the notification area.
+    /// </summary>
+    public static void HideFromTaskbar(IntPtr hWnd)
+    {
+        var exStyle = GetWindowLongPtr(hWnd, GWL_EXSTYLE).ToInt64();
+        var updated = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+        if (updated == exStyle)
+        {
+            return;
+        }
+
+        SetWindowLongPtr(hWnd, GWL_EXSTYLE, new IntPtr(updated));
         SetWindowPos(
             hWnd,
             IntPtr.Zero,

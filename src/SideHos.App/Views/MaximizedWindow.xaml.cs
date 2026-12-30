@@ -58,6 +58,7 @@ public partial class MaximizedWindow : Window
 
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
+        NativeMethods.HideFromTaskbar(_hwnd);
         UpdateBounds();
         UpdateCropGeometry();
     }
