@@ -18,9 +18,7 @@
         <!-- Titlebar: URL input fills the left; settings (back arrow while settings is
              open) and close to tray are grouped on the right. -->
         <Grid Grid.Row="0"
-              Padding="6,4,4,4"
               Background="{ThemeResource ControlFillColorDefaultBrush}"
-              ColumnSpacing="6"
               AllowDrop="True">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -29,7 +27,7 @@
 
             <TextBox x:Name="AddUrlTextBox"
                      Grid.Column="0"
-                     VerticalAlignment="Center"
+                     VerticalAlignment="Stretch"
                      Style="{StaticResource TitleBarTextBoxStyle}"
                      PlaceholderText="Add a stream or video"
                      Text="{Binding AddUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -39,8 +37,9 @@
                     <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
                     <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
                     <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="Transparent" />
-                    <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentFillColorDefaultBrush" />
-                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
                 </TextBox.Resources>
             </TextBox>
 
