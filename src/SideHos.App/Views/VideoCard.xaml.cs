@@ -1,12 +1,8 @@
 using System.ComponentModel;
-using System.Numerics;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using LibVLCSharp.Platforms.Windows;
 using SideHos.App.ViewModels;
 
@@ -18,11 +14,8 @@ namespace SideHos.App.Views;
 /// </summary>
 public partial class VideoCard : UserControl
 {
-    private const double CornerRadiusSize = 8;
-
     private VideoItemViewModel? _viewModel;
     private string[]? _swapChainOptions;
-    private SwapChainPanel? _swapChainPanel;
     private bool _viewAttached;
 
     public VideoCard()
@@ -63,8 +56,6 @@ public partial class VideoCard : UserControl
 
         UpdateFrameSize();
         AttachToViewModel();
-        UpdateCornerClip();
-        EnsureSwapChainPanelRounded();
         if (_viewModel is not null)
         {
             UpdateTargetHeight(_viewModel);
@@ -92,18 +83,12 @@ public partial class VideoCard : UserControl
         _viewModel = null;
         _viewAttached = false;
         _swapChainOptions = null;
-        if (_swapChainPanel is not null)
-        {
-            _swapChainPanel.SizeChanged -= SwapChainPanel_SizeChanged;
-            _swapChainPanel = null;
-        }
     }
 
     private void VideoView_Initialized(object? sender, InitializedEventArgs e)
     {
         _swapChainOptions = e.SwapChainOptions;
         AttachToViewModel();
-        EnsureSwapChainPanelRounded();
     }
 
     private void AttachToViewModel()
@@ -141,91 +126,11 @@ public partial class VideoCard : UserControl
     private void VideoFrame_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         UpdateFrameSize();
-        UpdateCornerClip();
-        UpdateSwapChainPanelClip();
         if (_viewModel is not null)
         {
             UpdateTargetHeight(_viewModel);
             UpdateCropGeometry(_viewModel);
         }
-    }
-
-    /// <summary>
-    /// Clips the card, its overlay, and its error layer to rounded corners.
-    /// </summary>
-    private void UpdateCornerClip()
-        => ApplyRoundedClip(VideoFrame, VideoFrame.ActualWidth, VideoFrame.ActualHeight);
-
-    /// <summary>
-    /// LibVLC draws into a SwapChainPanel inside the VideoView template. Clip
-    /// that panel too, because a parent's rounded corners do not clip it.
-    /// </summary>
-    private void EnsureSwapChainPanelRounded()
-    {
-        if (_swapChainPanel is null)
-        {
-            _swapChainPanel = FindDescendant<SwapChainPanel>(VideoView);
-            if (_swapChainPanel is not null)
-            {
-                _swapChainPanel.CornerRadius = new CornerRadius(CornerRadiusSize);
-                _swapChainPanel.SizeChanged += SwapChainPanel_SizeChanged;
-            }
-        }
-
-        UpdateSwapChainPanelClip();
-    }
-
-    private void SwapChainPanel_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSwapChainPanelClip();
-
-    private void UpdateSwapChainPanelClip()
-    {
-        if (_swapChainPanel is null)
-        {
-            return;
-        }
-
-        ApplyRoundedClip(_swapChainPanel, _swapChainPanel.ActualWidth, _swapChainPanel.ActualHeight);
-    }
-
-    /// <summary>
-    /// Clips a visual with the compositor. RectangleGeometry.Clip has no corner
-    /// radius, so a rounded clip needs a composition geometric clip.
-    /// </summary>
-    private static void ApplyRoundedClip(UIElement element, double width, double height)
-    {
-        var visual = ElementCompositionPreview.GetElementVisual(element);
-        if (width <= 0 || height <= 0)
-        {
-            visual.Clip = null;
-            return;
-        }
-
-        var compositor = visual.Compositor;
-        var geometry = compositor.CreateRoundedRectangleGeometry();
-        geometry.Size = new Vector2((float)width, (float)height);
-        geometry.CornerRadius = new Vector2((float)CornerRadiusSize, (float)CornerRadiusSize);
-        visual.Clip = compositor.CreateGeometricClip(geometry);
-    }
-
-    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
-    {
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var index = 0; index < count; index++)
-        {
-            var child = VisualTreeHelper.GetChild(root, index);
-            if (child is T match)
-            {
-                return match;
-            }
-
-            var nested = FindDescendant<T>(child);
-            if (nested is not null)
-            {
-                return nested;
-            }
-        }
-
-        return null;
     }
 
     private void UpdateFrameSize()
@@ -324,7 +229,7 @@ public partial class VideoCard : UserControl
                 return true;
             }
 
-            current = VisualTreeHelper.GetParent(current);
+            current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
         }
 
         return false;

@@ -3,7 +3,7 @@ namespace SideHos.Core.Settings;
 /// <summary>User preferences persisted between runs.</summary>
 public sealed record AppSettings
 {
-    public const int MinPanelWidthDip = 260;
+    public const int MinPanelWidthDip = 200;
     public const int MaxPanelWidthDip = 960;
     public const int DefaultPanelWidthDip = 420;
     public const int MinSpaceForOtherWindowsDip = 520;

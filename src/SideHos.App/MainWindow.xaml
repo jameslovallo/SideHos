@@ -87,7 +87,7 @@
                       HorizontalScrollBarVisibility="Disabled"
                       AllowDrop="True"
                       Visibility="{Binding IsVideoStackVisible, Converter={StaticResource BoolToVis}}">
-            <StackPanel Margin="12,4,12,16" Spacing="8">
+            <StackPanel Spacing="0">
                 <TextBlock Text="{Binding AddError}"
                            Visibility="{Binding HasAddError, Converter={StaticResource BoolToVis}}"
                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
@@ -96,7 +96,7 @@
                 <ItemsControl ItemsSource="{Binding Videos}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <StackPanel Spacing="8" />
+                            <StackPanel Spacing="0" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
@@ -109,11 +109,11 @@
                 <StackPanel Visibility="{Binding HasLiveFavorites, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Favorites"
                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                               Margin="0,4,0,4" />
+                               Margin="8,2,8,2" />
                     <ItemsControl ItemsSource="{Binding FavoriteVideos}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <StackPanel Spacing="8" />
+                                <StackPanel Spacing="0" />
                             </ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>

@@ -65,6 +65,7 @@ public sealed class SettingsStoreTests
     [Theory]
     [InlineData(0, AppSettings.MinPanelWidthDip)]
     [InlineData(-100, AppSettings.MinPanelWidthDip)]
+    [InlineData(200, 200)]
     [InlineData(260, 260)]
     [InlineData(420, 420)]
     [InlineData(960, 960)]
@@ -116,7 +117,7 @@ public sealed class SettingsStoreTests
     [InlineData(1280, 760)]
     [InlineData(1024, 504)]
     [InlineData(780, 260)]
-    [InlineData(600, 260)]
+    [InlineData(600, 200)]
     public void MaxWidthForDisplay_LeavesSpaceForOtherWindows(int displayWidthDip, int expected)
     {
         Assert.Equal(expected, AppSettings.MaxWidthForDisplay(displayWidthDip));
