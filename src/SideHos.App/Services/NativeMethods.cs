@@ -64,6 +64,8 @@ internal static class NativeMethods
     public const int SW_RESTORE = 9;
 
     public const int WM_SIZE = 0x0005;
+    public const int WM_QUERYENDSESSION = 0x0011;
+    public const int WM_ENDSESSION = 0x0016;
     public const int SIZE_MINIMIZED = 1;
     public const int WM_NCCALCSIZE = 0x0083;
     public const int WM_SETTINGCHANGE = 0x001A;

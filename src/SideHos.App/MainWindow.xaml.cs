@@ -99,7 +99,7 @@ public partial class MainWindow : Window
         NativeMethods.RemoveWindowFrame(_hwnd);
         ApplyLayout();
 
-        _tray = new TrayIconService();
+        _tray = new TrayIconService(_hwnd);
         _tray.OpenRequested += OnTrayOpenRequested;
         _tray.CloseRequested += OnTrayCloseRequested;
         _tray.UpdateRecordingCount(_viewModel.ActiveRecordings);
@@ -453,8 +453,34 @@ public partial class MainWindow : Window
             return IntPtr.Zero;
         }
 
+        if (msg == TrayIconService.CallbackMessage)
+        {
+            _tray?.HandleCallback(lParam);
+            return IntPtr.Zero;
+        }
+
+        if (msg == TrayIconService.TaskbarCreatedMessage && msg != 0)
+        {
+            _tray?.HandleTaskbarCreated();
+            return IntPtr.Zero;
+        }
+
         switch ((int)msg)
         {
+            case NativeMethods.WM_QUERYENDSESSION:
+                // Tell Windows and the installer that the app is ready to close.
+                return new IntPtr(1);
+
+            case NativeMethods.WM_ENDSESSION:
+                if (wParam != IntPtr.Zero)
+                {
+                    // The session is ending or an installer asked SideHos to close
+                    // for an update. Exit cleanly so recordings and settings stop well.
+                    _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, CloseForExit);
+                }
+
+                return IntPtr.Zero;
+
             case NativeMethods.WM_WINDOWPOSCHANGING:
                 if (!_isClosing && !_isHiddenToTray && _hasLockedRect)
                 {

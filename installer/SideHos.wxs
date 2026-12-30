@@ -15,6 +15,7 @@
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="SideHos" />
     </StandardDirectory>
+    <StandardDirectory Id="System64Folder" />
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ApplicationProgramsFolder" Name="SideHos" />
     </StandardDirectory>
@@ -29,6 +30,22 @@
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <Files Include="$(var.PublishDir)\**" Directory="INSTALLFOLDER" />
     </ComponentGroup>
+  </Fragment>
+
+  <!--
+    SideHos runs in the notification area and keeps its window open when asked to
+    close, so the installer stops any running copy before it checks for files in use.
+  -->
+  <Fragment>
+    <CustomAction Id="CloseRunningSideHos"
+                  Directory="System64Folder"
+                  ExeCommand="[System64Folder]taskkill.exe /F /T /IM SideHos.exe"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CloseRunningSideHos" Before="InstallValidate" />
+    </InstallExecuteSequence>
   </Fragment>
 
   <Fragment>
