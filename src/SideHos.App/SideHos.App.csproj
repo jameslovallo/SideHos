@@ -23,7 +23,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Prefer32Bit>false</Prefer32Bit>
-    <Version>1.0.10</Version>
+    <Version>1.0.11</Version>
     <Product>SideHos</Product>
     <AssemblyTitle>SideHos</AssemblyTitle>
     <Description>Reserve the right edge of your desktop for stacked video playback.</Description>
