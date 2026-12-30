@@ -192,7 +192,7 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        SetForegroundWindow(_hwnd);
+        NativeMethods.SetForegroundWindow(_hwnd);
         var command = TrackPopupMenuEx(
             _menu,
             TpmReturnCmd | TpmRightButton | TpmNoNotify,
