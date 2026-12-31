@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly NativeMethods.SubclassProc _subclassProc;
+    private readonly GameWindowFitService _gameWindowFit;
     private AppBarService? _appBar;
     private TrayIconService? _tray;
     private IntPtr _hwnd;
@@ -44,6 +45,7 @@ public partial class MainWindow : Window
     private MaximizedWindow? _maximizedWindow;
     private VideoItemViewModel? _maximizedSource;
     private VirtualDesktopWindow? _virtualDesktopWindow;
+    private bool _gameWindowDialogOpen;
     private Storyboard? _sidebarStoryboard;
 
     public MainWindow(MainViewModel viewModel)
@@ -60,6 +62,8 @@ public partial class MainWindow : Window
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.MaximizeRequested += OnMaximizeRequested;
         viewModel.PickFolderAsync = PickFolderAsync;
+        _gameWindowFit = new GameWindowFitService();
+        _gameWindowFit.Ended += OnGameWindowFitEnded;
 
         AppWindow.Title = "SideHos";
         SystemBackdrop = new MicaBackdrop();
@@ -186,6 +190,7 @@ public partial class MainWindow : Window
         _isHiddenToTray = true;
         _maximizedWindow?.Close();
         CloseVirtualDesktopWindow();
+        StopFittingGameWindow();
         _viewModel.PausePlaybackForTray();
 
         // Release the reserved desktop strip while the panel is hidden so
@@ -317,6 +322,7 @@ public partial class MainWindow : Window
 
         _maximizedWindow?.UpdateBounds();
         _virtualDesktopWindow?.UpdateBounds();
+        _gameWindowFit.UpdateBounds(GetMaximizedAreaPixels());
     }
 
     /// <summary>Returns the work area next to the side panel, in physical pixels.</summary>
@@ -447,6 +453,110 @@ public partial class MainWindow : Window
     }
 
     private void VirtualDesktopButton_Click(object sender, RoutedEventArgs e) => ToggleVirtualDesktop();
+
+    private async void GameWindowButton_Click(object sender, RoutedEventArgs e) => await ToggleGameWindowFitAsync();
+
+    /// <summary>Starts fitting a chosen game window, or stops the current fit.</summary>
+    private async Task ToggleGameWindowFitAsync()
+    {
+        if (_isExiting || _isClosing || _isHiddenToTray || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (_gameWindowFit.IsFitted)
+        {
+            StopFittingGameWindow();
+            return;
+        }
+
+        if (_gameWindowDialogOpen)
+        {
+            return;
+        }
+
+        _gameWindowDialogOpen = true;
+        try
+        {
+            var windows = GameWindowFitService.GetOpenWindows(_hwnd);
+            if (windows.Count == 0)
+            {
+                await ShowMessageAsync(
+                    "No game windows found",
+                    "Start a game in windowed or borderless mode, keep it open, then try again.");
+                return;
+            }
+
+            var list = new ListView
+            {
+                ItemsSource = windows,
+                SelectionMode = ListViewSelectionMode.Single,
+                MaxHeight = 360,
+            };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = "Fit a game window",
+                Content = list,
+                PrimaryButtonText = "Fit window",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                IsPrimaryButtonEnabled = false,
+            };
+            list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItem is not null;
+
+            var result = await dialog.ShowAsync();
+            if (result != ContentDialogResult.Primary || list.SelectedItem is not GameWindowInfo option)
+            {
+                return;
+            }
+
+            if (!_gameWindowFit.Fit(option.Handle, GetMaximizedAreaPixels()))
+            {
+                await ShowMessageAsync(
+                    "Could not fit that window",
+                    "SideHos could not resize that window. It may be in exclusive fullscreen, running as administrator, or already closing.");
+                return;
+            }
+
+            UpdateGameWindowToolTip();
+        }
+        finally
+        {
+            _gameWindowDialogOpen = false;
+        }
+    }
+
+    private void OnGameWindowFitEnded()
+    {
+        _dispatcherQueue.TryEnqueue(UpdateGameWindowToolTip);
+    }
+
+    private void StopFittingGameWindow()
+    {
+        _gameWindowFit.Restore();
+        UpdateGameWindowToolTip();
+    }
+
+    private void UpdateGameWindowToolTip()
+    {
+        ToolTipService.SetToolTip(
+            GameWindowButton,
+            _gameWindowFit.IsFitted ? "Stop fitting game window" : "Fit a game window");
+    }
+
+    private async Task ShowMessageAsync(string title, string message)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = title,
+            Content = message,
+            CloseButtonText = "OK",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        await dialog.ShowAsync();
+    }
 
     private void OnMaximizedClosed(object sender, WindowEventArgs args)
     {
@@ -746,6 +856,8 @@ public partial class MainWindow : Window
         _viewModel.PickFolderAsync = null;
         CloseMaximizedWindow();
         CloseVirtualDesktopWindow();
+        _gameWindowFit.Ended -= OnGameWindowFitEnded;
+        _gameWindowFit.Dispose();
 
         if (_tray is not null)
         {

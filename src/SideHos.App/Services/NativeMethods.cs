@@ -90,9 +90,16 @@ internal static class NativeMethods
     public const long WS_THICKFRAME = 0x00040000;
     public const long WS_BORDER = 0x00800000;
     public const long WS_CAPTION = 0x00C00000;
+    public const long WS_POPUP = 0x80000000;
+    public const long WS_MINIMIZEBOX = 0x00020000;
+    public const long WS_MAXIMIZEBOX = 0x00010000;
+    public const long WS_SYSMENU = 0x00080000;
+    public const int GW_OWNER = 4;
     public const long WS_EX_TOOLWINDOW = 0x00000080;
     public const long WS_EX_NOACTIVATE = 0x08000000;
     public const long WS_EX_APPWINDOW = 0x00040000;
+
+    public const int DWMWA_CLOAKED = 14;
 
     public const uint SPI_GETDESKWALLPAPER = 0x0073;
 
@@ -100,6 +107,7 @@ internal static class NativeMethods
     public const int DWMWA_BORDER_COLOR = 34;
     public const int DWMWCP_DONOTROUND = 1;
     public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+    public const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
     public const uint MB_OK = 0x00000000;
     public const uint MB_ICONERROR = 0x00000010;
     public const uint MB_ICONWARNING = 0x00000030;
@@ -114,6 +122,17 @@ internal static class NativeMethods
         IntPtr lParam,
         IntPtr uIdSubclass,
         IntPtr dwRefData);
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    public delegate void WinEventProc(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -157,6 +176,107 @@ internal static class NativeMethods
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out int value, int size);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetWindow(IntPtr hWnd, int uCmd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextLengthW(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        WinEventProc lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    /// <summary>Reads the title of a window.</summary>
+    public static string GetWindowTitle(IntPtr hWnd)
+    {
+        var length = GetWindowTextLengthW(hWnd);
+        if (length <= 0)
+        {
+            return string.Empty;
+        }
+
+        var buffer = new StringBuilder(length + 1);
+        return GetWindowTextW(hWnd, buffer, buffer.Capacity) > 0 ? buffer.ToString() : string.Empty;
+    }
+
+    /// <summary>Reads the window class name.</summary>
+    public static string GetWindowClassName(IntPtr hWnd)
+    {
+        var buffer = new StringBuilder(256);
+        return GetClassNameW(hWnd, buffer, buffer.Capacity) > 0 ? buffer.ToString() : string.Empty;
+    }
+
+    /// <summary>True when DWM hides the window from the desktop, such as a suspended UWP app.</summary>
+    public static bool IsWindowCloaked(IntPtr hWnd)
+    {
+        var cloaked = 0;
+        return DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0;
+    }
+
+    /// <summary>Removes the DWM border and rounded corners so a window fills its rectangle.</summary>
+    public static void RemoveRoundedCorners(IntPtr hWnd)
+    {
+        var corner = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+        var border = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
+    }
+
+    /// <summary>Puts back the default DWM border and corners for a restored window.</summary>
+    public static void ResetWindowCorners(IntPtr hWnd)
+    {
+        var corner = 0;
+        DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+        var border = DWMWA_COLOR_DEFAULT;
+        DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
+    }
+
     /// <summary>
     /// Removes the frame, the DWM border, and the rounded corners WinUI leaves
     /// on a borderless window, so the window fills its full rectangle. Also
@@ -171,10 +291,7 @@ internal static class NativeMethods
         SetWindowLongPtr(hWnd, GWL_STYLE, new IntPtr(style));
 
         // Windows 11 only; older Windows ignores these attributes.
-        var corner = DWMWCP_DONOTROUND;
-        DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
-        var border = DWMWA_COLOR_NONE;
-        DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
+        RemoveRoundedCorners(hWnd);
 
         SetWindowPos(
             hWnd,
