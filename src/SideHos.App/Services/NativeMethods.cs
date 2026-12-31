@@ -59,6 +59,12 @@ internal static class NativeMethods
     public const uint SWP_NOOWNERZORDER = 0x0200;
     public const uint SWP_HIDEWINDOW = 0x0080;
 
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
+
+    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_SHOW = 5;

@@ -87,6 +87,32 @@ public partial class MaximizedWindow : Window
         {
             // Keep the current bounds if the presenter rejects the move.
         }
+
+        EnsureOnTop();
+    }
+
+    /// <summary>
+    /// Puts the player at the top of the topmost band so it stays above
+    /// borderless fullscreen game windows.
+    /// </summary>
+    public void EnsureOnTop()
+    {
+        if (_hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        NativeMethods.SetWindowPos(
+            _hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE |
+            NativeMethods.SWP_NOSIZE |
+            NativeMethods.SWP_NOACTIVATE |
+            NativeMethods.SWP_NOOWNERZORDER);
     }
 
     /// <summary>Switches the maximized frame to a new highest-quality player instance.</summary>

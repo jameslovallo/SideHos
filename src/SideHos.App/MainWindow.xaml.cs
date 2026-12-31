@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly NativeMethods.SubclassProc _subclassProc;
+    private readonly NativeMethods.WinEventProc _foregroundProc;
     private readonly GameWindowFitService _gameWindowFit;
     private AppBarService? _appBar;
     private TrayIconService? _tray;
@@ -45,6 +46,7 @@ public partial class MainWindow : Window
     private MaximizedWindow? _maximizedWindow;
     private VideoItemViewModel? _maximizedSource;
     private bool _gameWindowDialogOpen;
+    private IntPtr _foregroundHook;
     private Storyboard? _sidebarStoryboard;
 
     public MainWindow(MainViewModel viewModel)
@@ -80,6 +82,17 @@ public partial class MainWindow : Window
         Closed += Window_Closed;
         _subclassProc = WndProc;
         NativeMethods.SetWindowSubclass(_hwnd, _subclassProc, (UIntPtr)1, IntPtr.Zero);
+
+        // Bring the large video back on top when a game or another app comes forward.
+        _foregroundProc = OnForegroundChanged;
+        _foregroundHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_SYSTEM_FOREGROUND,
+            NativeMethods.EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero,
+            _foregroundProc,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
 
         // Accept links dropped anywhere on the panel, including over controls.
         Root.AddHandler(UIElement.DragOverEvent, new DragEventHandler(Root_DragOver), true);
@@ -392,6 +405,24 @@ public partial class MainWindow : Window
         _maximizedWindow.ShowVideo(_viewModel.CreateMaximizedVideo(source));
         _maximizedWindow.UpdateBounds();
         _maximizedWindow.Activate();
+        _maximizedWindow.EnsureOnTop();
+    }
+
+    private void OnForegroundChanged(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_maximizedWindow is null || hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => _maximizedWindow?.EnsureOnTop());
     }
 
     private async void GameWindowButton_Click(object sender, RoutedEventArgs e) => await ToggleGameWindowFitAsync();
@@ -480,9 +511,11 @@ public partial class MainWindow : Window
 
     private void UpdateGameWindowToolTip()
     {
+        var fitted = _gameWindowFit.IsFitted;
+        GameWindowButton.Content = fitted ? "Stop fitting" : "Fit a game window";
         ToolTipService.SetToolTip(
             GameWindowButton,
-            _gameWindowFit.IsFitted ? "Stop fitting game window" : "Fit a game window");
+            fitted ? "Put the game window back and stop fitting it" : "Pick a game window to fit next to the panel");
     }
 
     private async Task ShowMessageAsync(string title, string message)
@@ -819,6 +852,12 @@ public partial class MainWindow : Window
             }
 
             _appBar = null;
+        }
+
+        if (_foregroundHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_foregroundHook);
+            _foregroundHook = IntPtr.Zero;
         }
 
         if (_hwnd != IntPtr.Zero)

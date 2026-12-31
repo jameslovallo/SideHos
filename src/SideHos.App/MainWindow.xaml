@@ -47,17 +47,6 @@
                         Orientation="Horizontal"
                         Spacing="2"
                         VerticalAlignment="Center">
-                <Button x:Name="GameWindowButton"
-                        Style="{StaticResource SubtleButtonStyle}"
-                        Click="GameWindowButton_Click"
-                        ToolTipService.ToolTip="Fit a game window">
-                    <!-- Fluent icon: full screen / fit corners (20 regular) -->
-                    <Viewbox Width="16" Height="16" Stretch="Uniform" IsHitTestVisible="False">
-                        <Canvas Width="20" Height="20">
-                            <Path Data="F0 M3 7V5.5C3 4.11929 4.11929 3 5.5 3H7V4H5.5C4.67157 4 4 4.67157 4 5.5V7H3Z M13 3H14.5C15.8807 3 17 4.11929 17 5.5V7H16V5.5C16 4.67157 15.3284 4 14.5 4H13V3Z M17 13V14.5C17 15.8807 15.8807 17 14.5 17H13V16H14.5C15.3284 16 16 15.3284 16 14.5V13H17Z M3 13H4V14.5C4 15.3284 4.67157 16 5.5 16H7V17H5.5C4.11929 17 3 15.8807 3 14.5V13Z" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
-                        </Canvas>
-                    </Viewbox>
-                </Button>
                 <Button x:Name="SettingsButton"
                         Style="{StaticResource SubtleButtonStyle}"
                         Click="SettingsButton_Click"
@@ -196,6 +185,27 @@
                                         </ListView.ItemTemplate>
                                     </ListView>
                                 </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Game window -->
+                    <StackPanel Spacing="8" Margin="0,28,0,0">
+                        <TextBlock Text="Game window"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                Padding="16">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="Removes a game window's border and fits it next to the panel."
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+                                <Button x:Name="GameWindowButton"
+                                        HorizontalAlignment="Stretch"
+                                        Content="Fit a game window"
+                                        Click="GameWindowButton_Click" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
