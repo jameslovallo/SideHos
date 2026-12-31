@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private bool _displaysRefreshPending;
     private MaximizedWindow? _maximizedWindow;
     private VideoItemViewModel? _maximizedSource;
+    private VirtualDesktopWindow? _virtualDesktopWindow;
     private Storyboard? _sidebarStoryboard;
 
     public MainWindow(MainViewModel viewModel)
@@ -184,6 +185,7 @@ public partial class MainWindow : Window
 
         _isHiddenToTray = true;
         _maximizedWindow?.Close();
+        CloseVirtualDesktopWindow();
         _viewModel.PausePlaybackForTray();
 
         // Release the reserved desktop strip while the panel is hidden so
@@ -314,6 +316,7 @@ public partial class MainWindow : Window
             NativeMethods.SWP_NOSENDCHANGING);
 
         _maximizedWindow?.UpdateBounds();
+        _virtualDesktopWindow?.UpdateBounds();
     }
 
     /// <summary>Returns the work area next to the side panel, in physical pixels.</summary>
@@ -387,6 +390,63 @@ public partial class MainWindow : Window
         _maximizedWindow.UpdateBounds();
         _maximizedWindow.Activate();
     }
+
+    /// <summary>Opens or closes the temporary borderless virtual desktop window.</summary>
+    private void ToggleVirtualDesktop()
+    {
+        if (_isExiting || _isClosing || _isHiddenToTray || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (_virtualDesktopWindow is not null)
+        {
+            CloseVirtualDesktopWindow();
+            return;
+        }
+
+        var window = new VirtualDesktopWindow(this);
+        window.Closed += OnVirtualDesktopClosed;
+        _virtualDesktopWindow = window;
+        window.Activate();
+        window.UpdateBounds();
+        UpdateVirtualDesktopToolTip();
+    }
+
+    private void OnVirtualDesktopClosed(object sender, WindowEventArgs args)
+    {
+        _virtualDesktopWindow = null;
+        UpdateVirtualDesktopToolTip();
+    }
+
+    private void CloseVirtualDesktopWindow()
+    {
+        var window = _virtualDesktopWindow;
+        _virtualDesktopWindow = null;
+        if (window is not null)
+        {
+            window.Closed -= OnVirtualDesktopClosed;
+            try
+            {
+                window.Close();
+            }
+            catch
+            {
+                // Best effort during shutdown.
+            }
+        }
+
+        UpdateVirtualDesktopToolTip();
+    }
+
+    private void UpdateVirtualDesktopToolTip()
+    {
+        ToolTipService.SetToolTip(
+            VirtualDesktopButton,
+            _virtualDesktopWindow is null ? "Create virtual desktop" : "Close virtual desktop");
+    }
+
+    private void VirtualDesktopButton_Click(object sender, RoutedEventArgs e) => ToggleVirtualDesktop();
 
     private void OnMaximizedClosed(object sender, WindowEventArgs args)
     {
@@ -685,6 +745,7 @@ public partial class MainWindow : Window
         _viewModel.MaximizeRequested -= OnMaximizeRequested;
         _viewModel.PickFolderAsync = null;
         CloseMaximizedWindow();
+        CloseVirtualDesktopWindow();
 
         if (_tray is not null)
         {

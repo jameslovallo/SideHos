@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace SideHos.App.Services;
 
@@ -53,10 +54,12 @@ internal static class NativeMethods
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_NOSENDCHANGING = 0x0400;
     public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_NOOWNERZORDER = 0x0200;
-    public const uint SWP_NOSENDCHANGING = 0x0400;
     public const uint SWP_HIDEWINDOW = 0x0080;
+
+    public static readonly IntPtr HWND_BOTTOM = new(1);
 
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
@@ -64,6 +67,8 @@ internal static class NativeMethods
     public const int SW_RESTORE = 9;
 
     public const int WM_SIZE = 0x0005;
+    public const int WM_MOUSEACTIVATE = 0x0021;
+    public const int MA_NOACTIVATE = 3;
     public const int WM_QUERYENDSESSION = 0x0011;
     public const int WM_ENDSESSION = 0x0016;
     public const int SIZE_MINIMIZED = 1;
@@ -86,7 +91,10 @@ internal static class NativeMethods
     public const long WS_BORDER = 0x00800000;
     public const long WS_CAPTION = 0x00C00000;
     public const long WS_EX_TOOLWINDOW = 0x00000080;
+    public const long WS_EX_NOACTIVATE = 0x08000000;
     public const long WS_EX_APPWINDOW = 0x00040000;
+
+    public const uint SPI_GETDESKWALLPAPER = 0x0073;
 
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWA_BORDER_COLOR = 34;
@@ -135,6 +143,10 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, StringBuilder pvParam, uint fWinIni);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
@@ -196,6 +208,39 @@ internal static class NativeMethods
             0,
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    /// <summary>
+    /// Marks a borderless window as a non-activating tool window, so clicks on
+    /// it never take focus from a game and it never shows in the taskbar.
+    /// </summary>
+    public static void MakeNonActivating(IntPtr hWnd)
+    {
+        var exStyle = GetWindowLongPtr(hWnd, GWL_EXSTYLE).ToInt64();
+        var updated = exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if (updated == exStyle)
+        {
+            return;
+        }
+
+        SetWindowLongPtr(hWnd, GWL_EXSTYLE, new IntPtr(updated));
+        SetWindowPos(
+            hWnd,
+            IntPtr.Zero,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    /// <summary>Returns the current desktop wallpaper file path, or null when none is set.</summary>
+    public static string? GetDesktopWallpaperPath()
+    {
+        var buffer = new StringBuilder(260);
+        return SystemParametersInfoW(SPI_GETDESKWALLPAPER, (uint)buffer.Capacity, buffer, 0)
+            ? buffer.ToString()
+            : null;
     }
 
     [DllImport("comctl32.dll", SetLastError = true)]
